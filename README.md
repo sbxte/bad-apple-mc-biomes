@@ -1,1 +1,51 @@
-# Bruh
+# Finding *Bad Apple!!* Frames in Vanilla Minecraft Biome Maps
+
+FFT cross-correlation versus SVD-compressed binary template matching over unmodified vanilla Minecraft Overworld biome maps (seed 1, Minecraft 1.21 Winter Drop via `cubiomes`, sea level `y = 15`).
+
+## Repository Layout
+- `rust_core/` — Rust implementation (`realfft`/`rustfft`, `faer`, `rayon`, bit-packed `u64` popcount oracle, randomized SVD, masked arbitrary-angle rotations, CLI, and correctness tests) + `cubiomes_render.c` true-sample coordinate-rotation renderer.
+- `scripts/` — `genmap.c` and `prepare_data.sh` to clone `cubiomes`, compile C helpers, and regenerate the `.npy` biome maps and preprocessed 64×48 frames into `data/`.
+- `data/` — holds the frozen 200-frame evaluation indices (`eval_frames.json`). Large generated `.npy` maps and extracted frames are gitignored and rebuilt by `scripts/prepare_data.sh`.
+- `paper/` — IEEEtran LaTeX paper (`main.tex`, `references.bib`, `Makefile`).
+
+## Setup & Data Preparation
+Requires: Rust (`cargo`), `gcc` (with OpenMP), `python3` + `numpy`, `ffmpeg` (for extracting frames from `badapple.mp4`), and `latexmk` + `pdflatex` (for the paper).
+
+```bash
+# 1. Clone cubiomes, build genmap + cubiomes_render, generate maps (seed 1, y=15),
+#    and extract 64x48 grayscale frames from your Bad Apple!! video:
+./scripts/prepare_data.sh /path/to/badapple.mp4
+```
+
+## Build, Test, and Benchmark (Rust Core)
+```bash
+cd rust_core
+
+# Run unit + integration tests (native CPU flags enabled via .cargo/config.toml)
+cargo test --release
+
+# Run Criterion microbenchmarks for hot kernels
+cargo bench --bench kernels
+
+# Build release binary
+cargo build --release
+
+# Same-session popcount / tiled FFT / SVD benchmark (12T & 1T, full 6,572-frame basis)
+./target/release/badapple-mc bench --threads 12 --n-frames 40 --full-basis
+./target/release/badapple-mc bench --threads 1  --n-frames 10 --full-basis
+
+# Frozen 200-frame canonical baseline (1:4 2048^2, ocean, sym8 + polarity flip)
+./target/release/badapple-mc eval --threads 12
+
+# Masked arbitrary-angle exact FFT sweep (e.g. 15-deg or 5-deg steps)
+./target/release/badapple-mc sweep --step-deg 15 --n-frames 40 --threads 12
+
+# Full k x P break-even timing sweep
+./target/release/badapple-mc breakeven --threads 12 --n-frames 100
+```
+
+## Build the Paper
+```bash
+cd paper
+make        # builds paper/main.pdf via latexmk
+```
