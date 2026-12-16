@@ -1,0 +1,16 @@
+# Throwaway prototype directory (not part of the final repo)
+feasibility_check/
+
+# Cloned third-party source (fetched by scripts/prepare_data.sh)
+vendor/
+
+# Large generated / preprocessed datasets (rebuilt via scripts/prepare_data.sh)
+data/maps/
+data/frames/
+data/*.mp4
+data/*.bin
+
+# Compiled binaries and Rust build artifacts
+rust_core/target/
+rust_core/cubiomes_render
+scripts/genmap
