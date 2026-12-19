@@ -64,7 +64,7 @@ Seen this way, the task is binary template matching~\cite{lewis1995}, and it is 
 
 A previous student paper in this course applied SVD to Minecraft terrain heightmaps for compression and smoothing~\cite{zahid2025}. This paper differs in both data and goal: it searches real vanilla biome maps, and uses SVD to compress the \emph{templates} being searched for.
 
-\textbf{Scope.} This paper will compare three exact or near-exact search methods on one seed, at sea level, for $64\times 48$ binary frames, and report mismatch and speed. It will not search multiple seeds, optimize biome choice per frame, or change the game in any way.
+\textbf{Scope.} This paper compares popcount, FFT, and SVD-based search for $64\times 48$ binary frames on one seed at sea level, and reports mismatch and speed. It does not search multiple seeds or change the game.
 
 % ==============================================================================
 \section{Theoretical Foundations}
@@ -77,7 +77,7 @@ If both vectors contain only $+1$ and $-1$, each position where they agree adds 
 
 \begin{figure}[H]
 \centering
-\figfile{fig_dot_hist.pdf}{0.88\columnwidth}
+\figfile{fig_dot_hist.pdf}{0.8\columnwidth}
 \caption{A dot product as a histogram. Each bar is one product $h_i = x_i y_i$; the dot product is their sum, and the number of mismatches is $(16 - \langle x, y\rangle)/2$.}
 \label{fig:doth}
 \end{figure}
@@ -152,7 +152,7 @@ the same agreement score as in the first subsection, only with complex entries. 
 
 \begin{figure}[H]
 \centering
-\figfile{fig_dft_wave.pdf}{0.82\columnwidth}
+\figfile{fig_dft_wave.pdf}{0.76\columnwidth}
 \caption{One DFT coefficient is a dot product between the signal and a wave. Left: the wave matches the signal ($k=2$), so the products are mostly positive. Right: it does not ($k=5$), so positive and negative products cancel.}
 \label{fig:dftwave}
 \end{figure}
@@ -166,7 +166,7 @@ where for images the 2D transform is just the 1D transform applied along every r
 
 \begin{figure}[H]
 \centering
-\figfile{fig_dft_shift.pdf}{0.9\columnwidth}
+\figfile{fig_dft_shift.pdf}{0.8\columnwidth}
 \caption{Shifting a signal (left) leaves the length of each Fourier coefficient unchanged and only rotates it in the complex plane (right).}
 \label{fig:dftshift}
 \end{figure}
@@ -508,7 +508,7 @@ The exact-frame search of Section~\ref{sec:exact} answers ``does this frame exis
 
 \begin{figure*}[!t]
 \centering
-\figfile{fig_split_examples.png}{0.78\textwidth}
+\figfile{fig_split_examples.png}{0.66\textwidth}
 \caption{Three frames (30th, 50th, and 70th percentile) as the original, the exact $1\times 1$ match, a $2\times 2$ mosaic, and a $4\times 4$ mosaic, with the matcher's mismatch on the binary map.}
 \label{fig:splitex}
 \end{figure*}
@@ -522,9 +522,13 @@ Polarity is not the only thing that flickers. Picking the best rotation, mirror 
 \section{Conclusion and Limitations}
 \label{sec:conclusion}
 % ==============================================================================
-This paper treated the search for \textit{Bad Apple!!} frames in an unmodified Minecraft biome map as $\pm 1$ template matching, where counting mismatches is a dot product, the FFT scores every position at once, and the SVD compresses the 6,572 frames into a small basis. Vanilla maps reach 8.68\% median mismatch at $2048^2$ and 7.47\% at $4096^2$, and $5^\circ$ rotation search lowers the median from 8.63\% to 6.71\% on a 40-frame subset. SVD matching runs 2.6--4.2$\times$ faster than tiled FFT and 18--28$\times$ faster than popcount on 12 threads, with almost no mismatch loss, and the real crossover rank ($k \approx 174$) is about $6\times$ the flop-count prediction, because matrix multiplication runs much closer to peak hardware speed than a 2D FFT. The full video is matched in 191~s over the eight rectangle orientations. Relaxing the exact-frame requirement helps far more than a larger map: matching $2\times 2$ and $4\times 4$ tiles independently drops the median to 3.29\% and 1.16\%, because a small tile can follow a sharp contour that a whole frame cannot, but those videos are mosaics and are labeled that way.
+This paper searched an unmodified Minecraft biome map for each \textit{Bad Apple!!} frame by writing both as $\pm 1$ images, so that the number of mismatched pixels follows from one dot product (Eq.~\eqref{eq:pm1_mism}). The FFT scores every position at once (Section~\ref{sec:exact}, Fig.~\ref{fig:freqpipe}), and the SVD replaces most per-frame FFT work with a small set of basis images (Section~\ref{sec:svd}).
 
-\textbf{Limitations.} Results use one seed and one machine; scale and split were tuned on the same 200 frames used for reporting; SVD matching is approximate (it relies on exact rescoring of top candidates); the hardware explanation was inferred, not profiled; the crossover depends on this FFT library; and the circular-harmonic and random-map comparisons come from separate experiments whose code is not in the repository. The search also keeps the template at a fixed scale: it may rotate, mirror and flip the frame, but it cannot enlarge or shrink it relative to the map. Allowing zoom could fit some details better, though it would probably still lose to the mosaic approach, since the mismatch comes mainly from contour shape and not from size. This was not tested. Future work includes nearest-neighbor search over projected window embeddings for multi-seed searches, per-frame selection among several biome splits, and rotated-basis SVD.
+\textbf{Matching quality.} With the exact FFT matcher on the \texttt{1:4} map, the median mismatch is 8.68\% at $2048^2$ cells and 7.47\% at $4096^2$, and 6.74\% at $8192^2$ (Section~\ref{sec:results}-B). Rotations in $5^\circ$ steps (Section~\ref{sec:rotation}) lower the median from 8.63\% to 6.71\% on the 40-frame subset (Section~\ref{sec:results}-D). Relaxing the exact-frame requirement helps far more than enlarging the map: matching $2\times 2$ and $4\times 4$ tiles of each frame independently lowers the median to 3.29\% and 1.16\% (Section~\ref{sec:results}-E, Fig.~\ref{fig:splitex}), because a small tile can follow a sharp contour that a whole frame cannot. Those videos are labeled as mosaics of exact sub-frames.
+
+\textbf{Speed.} On 12 threads, SVD matching is 2.6--4.2$\times$ faster than tiled FFT and 18--28$\times$ faster than popcount with almost no extra mismatch (Table~\ref{tab:timing}). The measured break-even rank $k \approx 174$ (Fig.~\ref{fig:crossover}) is about $6\times$ the flop-count prediction of Eq.~\eqref{eq:breakeven}, consistent with matrix multiplication running much closer to peak hardware speed than a 2D FFT (Eq.~\eqref{eq:breakeven_hw}). The full video is matched in 191~s over the eight rectangle orientations; smoothing the match over time costs about 0.4~pp of median mismatch (Section~\ref{sec:results}-F).
+
+\textbf{Limitations.} All results use one seed (\texttt{seed = 1}) and one machine. Scale and split were chosen on the same 200 frames used for reporting (Section~\ref{sec:results}-A). SVD matching is approximate and relies on exact rescoring of its top candidates (Section~\ref{sec:svd}-B). The crossover-gap explanation (compute-bound matrix multiply versus memory-bound FFT, Section~\ref{sec:svd}-D) was inferred, not profiled, and the crossover rank depends on the FFT libraries used. The circular-harmonic and random-map results (Sections~\ref{sec:rotation} and~\ref{sec:results}-D) come from separate experiments outside the repository. The search never enlarges or shrinks the frame relative to the map. Such a zoom search was not tested; it might fit some details better, but it would probably still lose to the mosaic approach, since the remaining mismatch comes mainly from contour shape and not from size.\ref{sec:svd}).
 
 % ==============================================================================
 \section*{Appendix}
