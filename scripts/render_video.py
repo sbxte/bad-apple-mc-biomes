@@ -3,13 +3,13 @@
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 RENDER_BIN = ROOT / "rust_core" / "cubiomes_render"
@@ -70,7 +70,7 @@ for _bid, _col in _COLORS.items():
 IS_OCEAN_LUT = np.zeros(256, dtype=np.bool_)
 IS_OCEAN_LUT[OCEAN_IDS] = True
 
-# Sym8 -> (angle_deg for cubiomes_render, mirror, swapped_hw)
+# Sym8 -> (base_angle_deg for cubiomes_render at theta=0, mirror, swapped_hw)
 # Checked against rotate::apply_sym: rot90_ccw(k) moves (r, c) -> (w-1-c, r),
 # so sampling the inverse in world coords uses -90*k.
 SYM_MAP = {
@@ -83,6 +83,34 @@ SYM_MAP = {
     "M180": (180.0, 1, False),
     "M270": (90.0, 1, True),
 }
+
+
+def match_to_render_query(choice: dict, half_map: float):
+    """Convert a match choice (with optional theta_deg) to (cx, cz, angle_deg, mirror).
+
+    Matches rotate::rotate_frame_masked + rotate::apply_sym and cubiomes_render.c:
+      - rotate_frame_masked maps output (dx, dy) -> input R(+theta)(dx, dy),
+        so world coords are R(-theta)(du, dv).
+      - apply_sym applies optional horizontal mirror M, then rot90_ccw(k) = R(-90k).
+      - Without mirror: R(-90k) R(-theta) = R(-90k - theta).
+      - With mirror:    R(-90k) M R(-theta) = R(-90k + theta) M.
+    """
+    theta = float(choice.get("theta_deg", 0.0))
+    base_ang, mir, swapped = SYM_MAP[choice["sym"]]
+
+    if abs(theta % 360.0) < 1e-9:
+        hr0, wr0 = 48, 64
+    else:
+        rad = math.radians(theta)
+        hr0 = math.ceil(48 * abs(math.cos(rad)) + 64 * abs(math.sin(rad))) + 2
+        wr0 = math.ceil(48 * abs(math.sin(rad)) + 64 * abs(math.cos(rad))) + 2
+
+    hr, wr = (wr0, hr0) if swapped else (hr0, wr0)
+    cx = (choice["x"] + (wr - 1) / 2.0 - half_map) * 4.0
+    cz = (choice["y"] + (hr - 1) / 2.0 - half_map) * 4.0
+
+    ang = (base_ang + theta) % 360.0 if mir else (base_ang - theta) % 360.0
+    return cx, cz, ang, mir
 
 
 def viterbi_polarity(matches, switch_penalty: float):
@@ -131,23 +159,20 @@ def viterbi_polarity(matches, switch_penalty: float):
 
 
 def main():
+    from PIL import Image, ImageDraw, ImageFont
+
     ap = argparse.ArgumentParser()
-    ap.add_argument("--matches", required=True, help="Input JSON from badapple-mc match-video")
+    group = ap.add_mutually_exclusive_group(required=True)
+    group.add_argument("--matches", help="Input JSON from badapple-mc match-video or sweep-video")
+    group.add_argument("--path", help="Pre-smoothed path JSON from scripts/smooth_matches.py")
     ap.add_argument("--out", required=True, help="Output MP4 path")
     ap.add_argument("--map-size", type=int, default=2048, help="Map width/height in 1:4 cells")
     ap.add_argument("--panel-scale", type=int, default=3, help="Integer upscale of 64x48 (3 -> 192x144)")
-    ap.add_argument("--pol-penalty", type=float, default=2.0, help="Viterbi polarity switch penalty (pp)")
+    ap.add_argument("--pol-penalty", type=float, default=2.0, help="Viterbi polarity switch penalty (pp, --matches only)")
     ap.add_argument("--fps", type=int, default=30)
     args = ap.parse_args()
 
-    with open(args.matches) as f:
-        matches = json.load(f)
     frames_u8 = np.load(FRAMES_NPY)
-    n = len(matches)
-    assert len(frames_u8) >= n
-
-    pol_path = viterbi_polarity(matches, args.pol_penalty)
-
     pw = 64 * args.panel_scale
     ph = 48 * args.panel_scale
     bar_h = 24
@@ -159,15 +184,33 @@ def main():
     # Prepare batch queries for cubiomes_render
     queries = []
     chosen_meta = []
-    for i in range(n):
-        pol = 1 if pol_path[i] == 0 else -1
-        choice = matches[i]["pos"] if pol == 1 else matches[i]["neg"]
-        ang, mir, swapped = SYM_MAP[choice["sym"]]
-        hr, wr = (64, 48) if swapped else (48, 64)
-        cx = (choice["x"] + (wr - 1) / 2.0 - half_map) * 4.0
-        cz = (choice["y"] + (hr - 1) / 2.0 - half_map) * 4.0
-        queries.append(f"{cx:.2f} {cz:.2f} {ang:.1f} {sample_scale:.6f} {mir}\n")
-        chosen_meta.append((cx, cz, choice["sym"], pol, choice["mism_pct"]))
+    if args.path:
+        with open(args.path) as f:
+            path_rows = json.load(f)
+        n = len(path_rows)
+        assert len(frames_u8) >= n
+        for i, row in enumerate(path_rows):
+            choice = row["choice"]
+            pol = int(choice["pol"])
+            cx, cz, ang, mir = match_to_render_query(choice, half_map)
+            fr_idx = int(row.get("frame", i))
+            theta = float(choice.get("theta_deg", 0.0))
+            queries.append(f"{cx:.2f} {cz:.2f} {ang:.4f} {sample_scale:.6f} {mir}\n")
+            chosen_meta.append((fr_idx, cx, cz, choice["sym"], theta, pol, float(choice["mism_pct"])))
+    else:
+        with open(args.matches) as f:
+            matches = json.load(f)
+        n = len(matches)
+        assert len(frames_u8) >= n
+        pol_path = viterbi_polarity(matches, args.pol_penalty)
+        for i in range(n):
+            pol = 1 if pol_path[i] == 0 else -1
+            choice = matches[i]["pos"] if pol == 1 else matches[i]["neg"]
+            cx, cz, ang, mir = match_to_render_query(choice, half_map)
+            fr_idx = int(matches[i].get("frame", i))
+            theta = float(choice.get("theta_deg", 0.0))
+            queries.append(f"{cx:.2f} {cz:.2f} {ang:.4f} {sample_scale:.6f} {mir}\n")
+            chosen_meta.append((fr_idx, cx, cz, choice["sym"], theta, pol, float(choice["mism_pct"])))
 
     # Start cubiomes_render batch and ffmpeg in parallel
     render_proc = subprocess.Popen(
@@ -223,12 +266,12 @@ def main():
         ids = np.frombuffer(raw, dtype=np.uint8).reshape((ph, pw))
 
         # Panel 1: Original 64x48 upscaled nearest
-        orig_bin = np.where(frames_u8[i] >= 128, 255, 0).astype(np.uint8)
+        fr_idx, cx, cz, sym, theta, pol, mism = chosen_meta[i]
+        orig_bin = np.where(frames_u8[fr_idx] >= 128, 255, 0).astype(np.uint8)
         orig_up = np.repeat(np.repeat(orig_bin, args.panel_scale, axis=0), args.panel_scale, axis=1)
         canvas[:ph, :pw, :] = orig_up[:, :, None]
 
         # Panel 2: True-sampled binary ocean vs land (polarity-aligned)
-        cx, cz, sym, pol, mism = chosen_meta[i]
         land = ~IS_OCEAN_LUT[ids]
         if pol < 0:
             land = ~land
@@ -242,9 +285,10 @@ def main():
         bar = Image.new("RGB", (vid_w, bar_h), (20, 20, 24))
         draw = ImageDraw.Draw(bar)
         pol_s = "+1" if pol > 0 else "-1"
+        rot_s = f"{sym}+{theta:.0f}d" if abs(theta) > 1e-9 else sym
         label = (
-            f"Frame {i:04d}/{n} | Seed 1 (1.21 WD) | "
-            f"({int(cx):+5d}, {int(cz):+5d}) | {sym:>4s} pol={pol_s} | {mism:4.1f}% mism"
+            f"Fr {fr_idx:04d}/{n} | Seed 1 (1.21 WD) | "
+            f"({int(cx):+5d},{int(cz):+5d}) | {rot_s:>8s} pol={pol_s} | {mism:4.1f}%"
         )
         draw.text((8, 5), label, fill=(230, 230, 235), font=font)
         canvas[ph:, :, :] = np.asarray(bar)
