@@ -348,19 +348,19 @@ Most \textit{Bad Apple!!} frames are one or two large white or black blobs on a 
 
 \begin{figure*}[t]
 \centering
-\figfile{fig_recon.pdf}{0.85\textwidth}
+\figfile{fig_recon.pdf}{0.75\textwidth}
 \caption{One frame rebuilt from its first $k$ SVD patterns. The position and size of the blob appear within a few patterns; by $k = 40$ the silhouette is clear but still soft (37\% relative error). That is enough for candidate search, because exact rescoring repairs the approximation (Section~\ref{sec:svd}-B).}
 \label{fig:recon}
 \end{figure*}
 
 \subsection{How the Matcher Works}
-\textbf{Idea.} Matching each frame separately costs one FFT correlation per frame, $N_f = 6{,}572$ in all. Since the frames are mixtures of a few patterns (Section~\ref{sec:svd}-A), the matcher instead correlates the map with those $k$ patterns once and obtains every frame's correlation map by mixing the $k$ results, much as a few base paints mix into any shade. Fig.~\ref{fig:svdflow}(b) draws Steps 2--5 below.
+\textbf{Idea.} Matching each frame separately costs one FFT correlation per frame, $N_f = 6{,}572$ in all. Since the frames are mixtures of a few patterns (Section~\ref{sec:svd}-A), the matcher instead correlates the map with those $k$ patterns once and obtains every frame's correlation map by mixing the $k$ results, much as a few base paints mix into any shade. Fig.~\ref{fig:svdflow} shows these steps on a real frame.
 
-\textbf{Step 1: correlation is linear.} Correlating the map with a weighted sum of images gives the same weighted sum of the separate correlations, because Eq.~\eqref{eq:xcorr_def} is a sum of products that are each linear in $F$. This is what makes mixing legal.
+\textbf{Step 1: correlation is linear.} Correlating the map with a weighted sum of images gives the same weighted sum of the separate correlations, because Eq.~\eqref{eq:xcorr_def} is a sum of products that are each linear in $F$.
 
-\textbf{Step 2: write each frame as a recipe.} Reshape the first $k$ columns $u_1,\dots,u_k$ of $U$ (Section~\ref{sec:theory}-D) into $k$ basis images $B_1,\dots,B_k$ of size $h\times w$. The recipe of frame $f_i$ (the $i$-th column of $A$) is its $k$ coefficients $c_i = U_k^\top f_i$, where $U_k$ is $U$ cut down to $k$ columns. Entry $j$ of $c_i$ is the dot product of $f_i$ with $u_j$ (Section~\ref{sec:theory}-A), so $c_i$ holds the coordinates of $f_i$ in the orthonormal basis $u_1,\dots,u_k$~\cite{munir_algeo}. Then $f_i \approx \sum_j c_{ij}B_j$ (Fig.~\ref{fig:recon}).
+\textbf{Step 2: write each frame as a recipe.} Reshape the first $k$ columns $u_1,\dots,u_k$ of $U$ (Section~\ref{sec:theory}-D) into $k$ basis images $B_1,\dots,B_k$ of size $h\times w$. The recipe of frame $f_i$ (the $i$-th column of $A$) is its $k$ coefficients $c_i = U_k^\top f_i$, where $U_k$ is $U$ cut down to $k$ columns. Entry $j$ of $c_i$ is the dot product of $f_i$ with $u_j$ (Section~\ref{sec:theory}-A), so $c_i$ holds the coordinates of $f_i$ in the orthonormal basis $u_1,\dots,u_k$~\cite{munir_algeo}. Then $f_i \approx \sum_j c_{ij}B_j$ (Fig.~\ref{fig:recon}). This is the eigenface construction of the second major assignment (Tubes 2~\cite{tubes2}, PCA through the SVD), with ``eigenframes'' for faces. The one difference is that the frames are not mean-centered, so $u_1$ plays the mean's role (Fig.~\ref{fig:basis}).
 
-\textbf{Step 3: correlate the map with each pattern once.} Compute $M_j = \mathrm{corr}(S, B_j)$ for $j=1,\dots,k$ with the FFT of Section~\ref{sec:exact}-B. This is the only expensive step, and it runs $k$ times instead of $N_f$ times.
+\textbf{Step 3: correlate the map with each pattern once.} Compute $M_j = \mathrm{corr}(S, B_j)$ for $j=1,\dots,k$ with the FFT of Section~\ref{sec:exact}-B. This is the only expensive step.
 
 \textbf{Step 4: mix.} By Step 1, the approximate correlation map $\tilde{C}_i$ of any frame (the tilde marks an approximation) is its recipe applied to the $k$ maps:
 \begin{equation}
@@ -373,39 +373,12 @@ For a batch of frames, this is one dense matrix product between the coefficient 
 
 \begin{figure*}[t]
 \centering
-\resizebox{\textwidth}{!}{%
-\begin{tikzpicture}[font=\scriptsize,>=Stealth,box/.style={draw,rounded corners=2pt,align=center,inner sep=3pt,fill=black!4},mat/.style={draw,fill=black!8}]
-  % (a) decomposition
-  \node at (0.1,2.05) {(a) frames $\approx$ few patterns};
-  \draw[mat] (0,0) rectangle (1.9,1.8) node[midway] {$A$};
-  \node at (0.95,-0.25) {$3072\times N_f$};
-  \node at (2.25,0.9) {$\approx$};
-  \draw[mat] (2.6,0) rectangle (3.1,1.8) node[midway] {$U_k$};
-  \node at (2.85,-0.25) {$3072\times k$};
-  \draw[mat] (3.3,1.3) rectangle (3.8,1.8) node[midway] {$\Sigma_k$};
-  \draw[mat] (4.0,1.3) rectangle (5.9,1.8) node[midway] {$V_k^{\!\top}$};
-  \node at (4.95,1.05) {$k\times N_f$};
-  % (b) pipeline
-  \node at (9.2,2.05) {(b) matching with the basis};
-  \node[box] (s) at (7.2,0.9) {map $S$};
-  \node[box] (mj) at (9.2,0.9) {$k$ FFT-correlation\\maps $M_1\dots M_k$};
-  \node[box] (g) at (11.4,0.9) {matrix multiply\\$C_{\mathrm{coef}} M$};
-  \node[box] (n) at (13.4,0.9) {$8{\times}8$ NMS,\\top $K=50$};
-  \node[box] (r) at (15.4,0.9) {exact\\rescoring};
-  \node[box] (c) at (11.4,-0.4) {coefficients $c_i = U_k^{\!\top} f_i$};
-  \draw[->] (s) -- (mj);
-  \draw[->] (mj) -- (g);
-  \draw[->] (g) -- (n);
-  \draw[->] (n) -- (r);
-  \draw[->] (c) -- (g);
-  \node at (16.9,0.9) {best};
-  \draw[->] (r) -- (16.45,0.9);
-\end{tikzpicture}}
-\caption{(a) The SVD factors the $3072\times N_f$ frame matrix into a few tall patterns. (b) The map is correlated with only $k$ patterns, and a matrix multiply with each frame's coefficients rebuilds all $N_f$ correlation maps. NMS and exact rescoring then repair the approximation.}
+\figfile{fig_svdmix.pdf}{\textwidth}
+\caption{The SVD matcher in pictures, with the frame and map crop of Fig.~\ref{fig:freqpipe}. Top (Step 2): frame $f_i$ is approximately a weighted sum of basis images $B_j$ (``eigenframes''), with weights $c_{ij}$. Arrows (Step 3): the map $S$ is FFT-correlated with each basis image once, giving $M_j$. Bottom (Step 4): the same weights mix the $M_j$ into $\tilde C_i$, which approximates the exact $C_i$; green circles mark each peak, and exact rescoring (Step 5) repairs their small offset. Only 4 of the $k=20$ terms are drawn; gray offsets are those where the frame leaves $S$.}
 \label{fig:svdflow}
 \end{figure*}
 
-\textbf{Error.} Let $r_i = f_i - U_k c_i$ be the part of frame $i$ that the $k$ patterns miss (the residual). A map window $s(p)$, the $h\times w$ part of $S$ under offset $p$, has $hw$ entries of $\pm 1$, so its length is $\|s(p)\|_2 = \sqrt{hw}$. The Cauchy--Schwarz inequality $|\langle a, b\rangle| \le \|a\|\,\|b\|$ (the bound behind the cosine in Section~\ref{sec:theory}-A) then gives $|C_i(p) - \tilde C_i(p)| = |\langle s(p), r_i\rangle| \le \sqrt{hw}\,\|r_i\|_2$. This worst case is loose, but it ties the error to the singular values: by the Eckart--Young theorem (Section~\ref{sec:theory}-D), $\sum_i \|r_i\|_2^2 = \sum_{j>k}\sigma_j^2$ over all frames.
+\textbf{Error.} Let $r_i = f_i - U_k c_i$ be the part of frame $i$ that the $k$ patterns miss (the residual), and $s(p)$ the $h\times w$ window of $S$ under offset $p$, which has $hw$ entries of $\pm 1$ and so length $\sqrt{hw}$. The Cauchy--Schwarz inequality $|\langle a, b\rangle| \le \|a\|\,\|b\|$ (Section~\ref{sec:theory}-A) gives $|C_i(p) - \tilde C_i(p)| = |\langle s(p), r_i\rangle| \le \sqrt{hw}\,\|r_i\|_2$. This worst case is loose, but the Eckart--Young theorem (Section~\ref{sec:theory}-D) ties it to the singular values: $\sum_i \|r_i\|_2^2 = \sum_{j>k}\sigma_j^2$ over all frames.
 
 \subsection{Randomized SVD}
 Computing all singular vectors of $A$ is wasteful when only the top $k \le 60$ are needed. The randomized SVD of Halko, Martinsson and Tropp~\cite{halko2011} avoids it by probing $A$ with random vectors. It multiplies $A$ by a random matrix $\Omega$ of bell-curve (Gaussian) numbers with $k+\ell$ columns, where $\ell = 40$ extra ``oversampling'' columns make the capture more reliable, so that the columns of $A\Omega$ span roughly the strongest directions of $A$. It then sharpens this subspace with $q = 5$ power iterations (multiplying by $A$ and $A^\top$ repeatedly lets weak directions fade), re-orthonormalizing with a QR decomposition~\cite{golub2013,munir_algeo} each time for numerical stability, and finally takes an ordinary exact SVD of the small projected matrix $Q^\top A$ ($Q$ holds the orthonormal basis from the QR steps). In the Rust implementation (\texttt{faer}~\cite{faer}), the top-40 basis of all 6,572 frames takes 0.24--0.34~s on 12 threads (0.58~s on 1 thread; test machine of Section~\ref{sec:results}-A), versus 6.0--6.7~s (11.0~s on 1 thread) for \texttt{faer}'s full thin SVD, which computes all $\min(3072, 6572) = 3072$ singular vectors, a $19$--$25\times$ saving. Against that full SVD, the largest relative error among the top 40 singular values is $2.2\times 10^{-5}$.
@@ -487,7 +460,7 @@ Over the 40-frame subset, true-sampled mismatches of the $5^\circ$ sweep range f
 Are real biome maps easier to match than random maps with the same blob sizes? A separate experiment on the same 200 frames (5 paired trials) compared real Minecraft (8.71\% median, SVD $k = 40$) with two random stand-ins: noise whose Fourier coefficients (Section~\ref{sec:theory}-C) have the lengths of the real map's but random angles, which keeps the blob size but destroys real shapes, and independent random pixels blurred to a comparable blob size. Real Minecraft won by a mean paired difference (same trial, same frames) of $+1.27$~pp over the first (95\% confidence interval $[+1.11,+1.43]$, better on 87.5\% of frames) and by $+1.19$~pp over the second ($[+1.00,+1.38]$, 80.5\%).
 
 \subsection{Splitting Frames: Fidelity Versus Honesty}
-The exact-frame search of Section~\ref{sec:exact} answers ``does this frame exist in Minecraft?''. Cutting each frame into an $R\times C$ grid of tiles and matching every tile independently answers an easier question, because a small piece of a silhouette is much easier to find than the whole. The mismatch collapses quickly (SVD matcher, $k = 20$, the 200 fixed frames): the median falls from 8.74\% for the whole frame (8.68\% with exact FFT, Section~\ref{sec:results}-B) to 3.29\% for $2\times 2$ tiles, 1.16\% for $4\times 4$, and 0.33\% for a $6\times 8$ grid of $8\times 8$-pixel tiles. Only the $1\times 1$ point is the claim ``this exact frame exists''. Anything finer is a mosaic of exact sub-frames, and the videos produced this way are labeled as such. Full-length mosaic videos take 719~s ($2\times 2$) and 2,902~s ($4\times 4$) to match on 12 threads, and a Viterbi pass that gives all tiles of a frame one shared polarity (Section~\ref{sec:results}-F) cuts polarity flips from 1,910 to 53 and from 2,266 to 19, respectively. Fig.~\ref{fig:splitex} compares the three versions on the same frames.
+The exact-frame search of Section~\ref{sec:exact} answers ``does this frame exist in Minecraft?''. Cutting each frame into an $R\times C$ grid of tiles and matching every tile independently answers an easier question, because a small piece of a silhouette is much easier to find than the whole. The mismatch collapses quickly (SVD matcher, $k = 20$, the 200 fixed frames): the median falls from 8.74\% for the whole frame (8.68\% with exact FFT, Section~\ref{sec:results}-B) to 3.29\% for $2\times 2$ tiles, 1.16\% for $4\times 4$, and 0.33\% for a $6\times 8$ grid of $8\times 8$-pixel tiles. Only the $1\times 1$ point is the claim ``this exact frame exists''. Anything finer is a mosaic of exact sub-frames, and the videos produced this way are labeled as such. In the full-length mosaic videos, a Viterbi pass that gives all tiles of a frame one shared polarity (Section~\ref{sec:results}-F) cuts polarity flips from 1,910 to 53 ($2\times 2$) and from 2,266 to 19 ($4\times 4$). Fig.~\ref{fig:splitex} compares the three versions on the same frames.
 
 
 
@@ -499,7 +472,7 @@ The exact-frame search of Section~\ref{sec:exact} answers ``does this frame exis
 \end{figure}
 
 \subsection{Full-Length Video}
-All 6,572 frames ($2048^2$, \texttt{1:4}, \texttt{sym8 + flip}, SVD $k = 20$) are matched in 191.0~s with median mismatch 8.82\% and p90 16.41\%. A frame and its color inverse match equally well, so choosing the better polarity independently per frame makes the video flash between black-on-white and white-on-black 1,004 times. A Viterbi pass~\cite{viterbi1967} (dynamic programming that finds the cheapest path through a sequence of choices, here the polarity of each frame) minimizes total mismatch plus a penalty of $\lambda = 2.0$~pp per flip (a flip is only taken if it saves more than 2.0 percentage points of mismatch). This cuts flips from 1,004 to 137 at a cost of only $+0.07$~pp (median 8.89\%). True-sample rendering at $192\times 144$ per panel (the original frame and its match side by side) and H.264 (a standard video codec) encoding take 136.1~s, so this first, fast video takes 5 min 27 s end to end on the test machine of Section~\ref{sec:results}-A.
+All 6,572 frames ($2048^2$, \texttt{1:4}, \texttt{sym8 + flip}, SVD $k = 20$) are matched in 191.0~s with median mismatch 8.82\% and p90 16.41\%. A frame and its color inverse match equally well, so choosing the better polarity independently per frame makes the video flash between black-on-white and white-on-black 1,004 times. A Viterbi pass~\cite{viterbi1967} (dynamic programming that finds the cheapest path through a sequence of choices, here the polarity of each frame) minimizes total mismatch plus a penalty of $\lambda = 2.0$~pp per flip (a flip is only taken if it saves more than 2.0 percentage points of mismatch). This cuts flips from 1,004 to 137 at a cost of only $+0.07$~pp (median 8.89\%). True-sample rendering at $192\times 144$ per panel (the original frame and its match side by side) and H.264 (a standard video codec) encoding add 136.1~s.
 
 Polarity is not the only thing that flickers. Picking the best rotation, mirror and position for every frame on its own makes the camera jump around the map. The final, smoothed video therefore keeps the 64 best candidates per frame from a $15^\circ$ rotation sweep (about 59~min for all frames, limited to 4 threads at low priority so the machine stayed usable) and runs one Viterbi pass over polarity, mirror, rotation and position together, charging a penalty whenever the choice changes between consecutive frames. Over all 6,572 frames this cuts polarity flips from 952 to 42, mirror flips from 1,446 to 54, rotation changes above $15^\circ$ from 2,046 to 310, and position jumps above 24 map cells from 2,051 to 489, while the median mismatch rises from 7.49\% to 7.89\% (p90 14.95\% to 15.28\%). Some jumps remain where no nearby candidate is good enough.
 
@@ -511,9 +484,9 @@ This paper searched an unmodified Minecraft biome map for each \textit{Bad Apple
 
 \textbf{Matching quality.} With the exact FFT matcher on the \texttt{1:4} map, the median mismatch is 8.68\% at $2048^2$ cells and 7.47\% at $4096^2$, and 6.74\% at $8192^2$ (Section~\ref{sec:results}-B). Rotations in $5^\circ$ steps (Section~\ref{sec:rotation}) lower the median from 8.63\% to 6.71\% on the 40-frame subset (Section~\ref{sec:results}-D). Relaxing the exact-frame requirement helps far more than enlarging the map: matching $2\times 2$ and $4\times 4$ tiles of each frame independently lowers the median to 3.29\% and 1.16\% (Section~\ref{sec:results}-E, Fig.~\ref{fig:splitex}), because a small tile can follow a sharp contour that a whole frame cannot.
 
-\textbf{Speed.} On 12 threads, SVD matching is 2.6--4.2$\times$ faster than tiled FFT and 18--28$\times$ faster than popcount (Table~\ref{tab:timing}). The measured break-even rank $k \approx 174$ (Fig.~\ref{fig:crossover}) is about $6\times$ the flop-count prediction of Eq.~\eqref{eq:breakeven}, consistent with matrix multiplication running much closer to peak hardware speed than a 2D FFT (Eq.~\eqref{eq:breakeven_hw}). The full video is matched in 191~s over the eight rectangle orientations; smoothing over time costs about 0.4~pp (Section~\ref{sec:results}-F).
+\textbf{Speed.} On 12 threads, SVD matching is 2.6--4.2$\times$ faster than tiled FFT and 18--28$\times$ faster than popcount (Table~\ref{tab:timing}). The measured break-even rank $k \approx 174$ (Fig.~\ref{fig:crossover}) is about $6\times$ the flop-count prediction of Eq.~\eqref{eq:breakeven}, consistent with matrix multiplication running much closer to peak hardware speed than a 2D FFT (Eq.~\eqref{eq:breakeven_hw}).
 
-\textbf{Limitations.} All results use one seed (\texttt{seed = 1}) and one machine. SVD matching is approximate and relies on exact rescoring of its top candidates (Section~\ref{sec:svd}-B). The crossover-gap explanation (compute-bound matrix multiply versus memory-bound FFT, Section~\ref{sec:svd}-D) was inferred, not profiled. The circular-harmonic and random-map results (Sections~\ref{sec:rotation} and~\ref{sec:results}-D) come from separate experiments outside the repository. The search never enlarges or shrinks the frame relative to the map. Such a zoom search was not tested.
+\textbf{Limitations.} All results use one seed (\texttt{seed = 1}) and one machine. SVD matching is approximate and relies on exact rescoring of its top candidates (Section~\ref{sec:svd}-B). The crossover-gap explanation (compute-bound matrix multiply versus memory-bound FFT, Section~\ref{sec:svd}-D) was inferred, not profiled. The circular-harmonic and random-map results (Sections~\ref{sec:rotation} and~\ref{sec:results}-D) come from separate experiments outside the repository. The frame is never scaled relative to the map.
 
 % ==============================================================================
 \section*{Appendix}

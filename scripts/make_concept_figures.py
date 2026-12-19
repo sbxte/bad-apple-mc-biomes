@@ -393,11 +393,145 @@ def make_fig_split_examples():
     print(f"Saved {out}")
 
 
+MAP_NPY = ROOT / "data" / "maps" / "ids_NEWEST_seed1_s4_n2048.npy"
+OCEAN_IDS = [0, 10, 24, 44, 45, 46, 47, 48, 49, 50]
+
+
+def make_fig_svdmix(A: np.ndarray, U: np.ndarray, frame_idx: int = 1007, k: int = 20):
+    """Fig. 'svdflow': the SVD matcher as images. Top row: a frame as a weighted sum of basis
+    images ('eigenframes'). Bottom row: the same weights applied to the FFT correlation map of
+    each basis image. Same crop and frame as the FFT pipeline figure."""
+    import matplotlib.patches as mpatches
+    from matplotlib.colors import ListedColormap
+
+    ids = np.load(MAP_NPY)
+    y0, x0 = 1332, 1050
+    S = np.where(np.isin(ids[y0 : y0 + 128, x0 : x0 + 128], OCEAN_IDS), -1.0, 1.0)
+    H, W = S.shape
+    h, w = 48, 64
+    hv, wv = H - h + 1, W - w + 1
+    FS = np.fft.fft2(S)
+
+    def corr(B):
+        P = np.zeros((H, W))
+        P[:h, :w] = np.asarray(B, dtype=np.float64).reshape(h, w)
+        return np.fft.ifft2(FS * np.conj(np.fft.fft2(P))).real
+
+    f = A[:, frame_idx].astype(np.float64)
+    c = U[:, :k].T @ f                      # coordinates c_i = U_k^T f_i
+    f_tilde = U[:, :k] @ c                  # frame rebuilt from k patterns
+    Ms = [corr(U[:, j]) for j in range(k)]  # M_j = corr(S, B_j) via FFT
+    C_tilde = sum(c[j] * Ms[j] for j in range(k))
+    C_exact = corr(f)
+    # Linearity (Step 1): mixing the k maps equals correlating with the rebuilt frame.
+    assert np.allclose(C_tilde[:hv, :wv], corr(f_tilde)[:hv, :wv], atol=1e-3)
+
+    inv = np.ones((H, W), dtype=bool)
+    inv[:hv, :wv] = False
+    cmap_div = plt.get_cmap("RdBu_r").copy()
+    cmap_div.set_bad("#d9d9d9")
+    cmap_heat = plt.get_cmap("YlOrRd").copy()
+    cmap_heat.set_bad("#d9d9d9")
+    green = "#00a040"
+
+    Wd, Hd = 7.0, 2.7
+    fig = plt.figure(figsize=(Wd, Hd))
+    pw = 0.66           # panel width (in)
+    gap = 0.235         # gap between panels (in)
+    left = 0.12
+    xs = [left + i * (pw + gap) for i in range(8)]
+    yc_top, yc_bot = 1.95, 0.66
+    fh = pw * h / w     # frame panel height
+    shown = [0, 1, 2, k - 1]   # B_1, B_2, B_3, B_k
+    cols = {"f": 0, 0: 1, 1: 2, 2: 3, "dots": 4, k - 1: 5, "sum": 6, "exact": 7}
+
+    def ax_at(col, yc, height, width=pw):
+        a = fig.add_axes([xs[col] / Wd, (yc - height / 2) / Hd, width / Wd, height / Hd])
+        a.set_xticks([]); a.set_yticks([])
+        for sp in a.spines.values():
+            sp.set_visible(True); sp.set_color("#666666"); sp.set_linewidth(0.5)
+        return a
+
+    def vsym(x):
+        m_ = np.abs(x).max()
+        return -m_, m_
+
+    def frame_img(a, vec):
+        a.imshow(vec.reshape(h, w), cmap="gray", vmin=-1, vmax=1, interpolation="nearest")
+
+    def heat(a, Cmap_, cmap, vmin, vmax):
+        a.imshow(np.ma.masked_array(Cmap_, mask=inv), cmap=cmap, vmin=vmin, vmax=vmax,
+                 interpolation="nearest")
+
+    tfs = 6.8
+    # ---- top row: frame as a recipe of basis images
+    a = ax_at(cols["f"], yc_top, fh); frame_img(a, f)
+    a.set_title(r"frame $f_i$", fontsize=tfs, pad=2.5)
+    for j in shown:
+        a = ax_at(cols[j], yc_top, fh)
+        Bj = U[:, j].reshape(h, w)
+        lo, hi = vsym(Bj)
+        a.imshow(Bj, cmap="RdBu_r", vmin=lo, vmax=hi, interpolation="nearest")
+        a.set_title(rf"$c_{{i{j + 1}}}={c[j]:+.1f}$" + r"$\,\times$", fontsize=tfs, pad=2.5)
+        # basis image name under the panel
+        a.set_xlabel(rf"$B_{{{j + 1}}}$", fontsize=tfs, labelpad=1.5)
+    a = ax_at(cols["sum"], yc_top, fh); frame_img(a, f_tilde)
+    a.set_title(rf"$\tilde f_i$ ($k={k}$)", fontsize=tfs, pad=2.5)
+
+    # ---- bottom row: same weights on the correlation map of each basis image
+    a = ax_at(cols["f"], yc_bot, pw)
+    a.imshow(S, cmap=ListedColormap(["#1b3b6f", "#e6d3a7"]), vmin=-1, vmax=1, interpolation="nearest")
+    a.set_title(r"map $S$", fontsize=tfs, pad=2.5)
+    for j in shown:
+        a = ax_at(cols[j], yc_bot, pw)
+        lo, hi = vsym(Ms[j][:hv, :wv])
+        heat(a, Ms[j], cmap_div, lo, hi)
+        a.set_title(rf"$c_{{i{j + 1}}}\!\times\! M_{{{j + 1}}}$", fontsize=tfs, pad=2.5)
+    vmin, vmax = float(C_exact[:hv, :wv].min()), float(C_exact[:hv, :wv].max())
+    a = ax_at(cols["sum"], yc_bot, pw); heat(a, C_tilde, cmap_heat, vmin, vmax)
+    ty, tx = np.unravel_index(int(np.argmax(C_tilde[:hv, :wv])), (hv, wv))
+    a.add_patch(mpatches.Circle((tx, ty), radius=6, fill=False, edgecolor=green, linewidth=1.3))
+    a.set_title(r"$\tilde C_i=\sum_j c_{ij}M_j$", fontsize=tfs, pad=2.5)
+    a = ax_at(cols["exact"], yc_bot, pw); heat(a, C_exact, cmap_heat, vmin, vmax)
+    ey, ex = np.unravel_index(int(np.argmax(C_exact[:hv, :wv])), (hv, wv))
+    a.add_patch(mpatches.Circle((ex, ey), radius=6, fill=False, edgecolor=green, linewidth=1.3))
+    a.set_title(r"exact $C_i$", fontsize=tfs, pad=2.5)
+
+    # ---- operators and arrows (figure coordinates)
+    def mid_gap(c0, c1):
+        return (xs[c0] + pw + xs[c1]) / 2 / Wd
+
+    ops_top = [(0, 1, r"$\approx$"), (1, 2, "+"), (2, 3, "+"), (3, 4, "+"), (4, 5, "+"), (5, 6, "=")]
+    for c0, c1, t in ops_top:
+        fig.text(mid_gap(c0, c1), yc_top / Hd, t, ha="center", va="center", fontsize=8.5)
+    ops_bot = [(1, 2, "+"), (2, 3, "+"), (3, 4, "+"), (4, 5, "+"), (5, 6, "=")]
+    for c0, c1, t in ops_bot:
+        fig.text(mid_gap(c0, c1), yc_bot / Hd, t, ha="center", va="center", fontsize=8.5)
+    fig.text(mid_gap(6, 7), yc_bot / Hd, "vs.", ha="center", va="center", fontsize=6.8)
+    fig.text((xs[4] + pw / 2) / Wd, yc_top / Hd, r"$\cdots$", ha="center", va="center", fontsize=9)
+    fig.text((xs[4] + pw / 2) / Wd, yc_bot / Hd, r"$\cdots$", ha="center", va="center", fontsize=9)
+
+    y_arr_top = (yc_top - fh / 2 - 0.2) / Hd
+    y_arr_bot = (yc_bot + pw / 2 + 0.2) / Hd
+    for j in shown:
+        xm = (xs[cols[j]] + pw / 2) / Wd
+        fig.add_artist(mpatches.FancyArrowPatch((xm, y_arr_top), (xm, y_arr_bot), transform=fig.transFigure,
+                                                arrowstyle="-|>", mutation_scale=6, lw=0.8, color="#222222"))
+        fig.text(xm + 0.012, (y_arr_top + y_arr_bot) / 2, "correlate\nwith $S$\n(FFT)", ha="left", va="center",
+                 fontsize=5.8, linespacing=1.05)
+    # arrow from S up to the bottom row is implicit; note that S is used in every correlation
+    out = FIG_DIR / "fig_svdmix.pdf"
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {out}; peak tilde {(ty, tx)} vs exact {(ey, ex)}; max|C-Ct|={np.abs(C_exact - C_tilde)[:hv,:wv].max():.0f}")
+
+
 if __name__ == "__main__":
     A = load_frame_matrix()
     U, S, _ = randomized_svd(A, k=100, q=4, oversample=20, seed=42)
     make_fig_basis(U, S)
     make_fig_recon(A, U, frame_idx=1007)
+    make_fig_svdmix(A, U, frame_idx=1007, k=20)
     make_fig_spectrum(A, S)
     make_fig_crossover()
     if (ROOT / "out" / "split_curve.csv").exists():
