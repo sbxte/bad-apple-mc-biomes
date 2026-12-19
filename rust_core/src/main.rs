@@ -75,6 +75,44 @@ enum Cmd {
         #[arg(long)]
         out_json: Option<PathBuf>,
     },
+    /// Time a full dense thin SVD of the 3072 x N frame matrix against randomized SVD.
+    FullSvd {
+        #[arg(long, default_value = "../data/frames/badapple_64x48.npy")]
+        frames: PathBuf,
+        #[arg(long, default_value_t = 40)]
+        k: usize,
+        #[arg(long, default_value_t = 12)]
+        threads: usize,
+    },
+    MatchVideo {
+        #[arg(long, default_value = "../data/maps/ids_NEWEST_seed1_s4_n2048.npy")]
+        map: PathBuf,
+        #[arg(long, default_value = "../data/frames/badapple_64x48.npy")]
+        frames: PathBuf,
+        #[arg(long, default_value_t = 20)]
+        k: usize,
+        #[arg(long, default_value_t = 512)]
+        batch: usize,
+        #[arg(long, default_value_t = 12)]
+        threads: usize,
+        #[arg(long)]
+        out_json: PathBuf,
+    },
+}
+
+#[derive(Serialize, Clone)]
+struct PolChoice {
+    mism_pct: f64,
+    sym: String,
+    y: usize,
+    x: usize,
+}
+
+#[derive(Serialize)]
+struct VideoFrameMatch {
+    frame: usize,
+    pos: PolChoice,
+    neg: PolChoice,
 }
 
 #[derive(Serialize)]
@@ -477,6 +515,167 @@ fn run_breakeven(
     Ok(())
 }
 
+fn run_match_video(
+    map: PathBuf,
+    frames: PathBuf,
+    k: usize,
+    batch: usize,
+    threads: usize,
+    out_json: PathBuf,
+) -> Result<()> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+        .ok();
+    let par = if threads <= 1 {
+        Par::Seq
+    } else {
+        Par::rayon(threads)
+    };
+
+    let t_all = Instant::now();
+    let s = io::binarize_ids(&io::load_biome_ids(&map)?, "ocean")?;
+    let all_f = io::load_frames_pm1(&frames, 128)?;
+    let (n, h, w) = all_f.dim();
+    let hw = (h * w) as f64;
+
+    let mut best_pos: Vec<PolChoice> = vec![
+        PolChoice {
+            mism_pct: 100.0,
+            sym: String::new(),
+            y: 0,
+            x: 0,
+        };
+        n
+    ];
+    let mut best_neg = best_pos.clone();
+
+    for sym in rotate::ALL8 {
+        let t_sym = Instant::now();
+        let rot_f = rotate::apply_sym_batch(&all_f, sym);
+        let full_basis = svd::build_svd_basis(&rot_f, k, 42, par);
+        let sym_name = format!("{sym:?}");
+
+        let mut start = 0;
+        while start < n {
+            let end = (start + batch).min(n);
+            let idx: Vec<usize> = (start..end).collect();
+            let sub_f = rot_f.slice(s![start..end, .., ..]).to_owned();
+            let sub_basis = slice_basis_ref(&full_basis, &idx);
+
+            let (res, _) =
+                svd::svd_search_and_rescore(&s, &sub_f, &sub_basis, k, 50, 512, 8, true, par);
+            let mn = res.mism_neg.as_ref().unwrap();
+            let yn = res.y_neg.as_ref().unwrap();
+            let xn = res.x_neg.as_ref().unwrap();
+
+            for local in 0..(end - start) {
+                let gi = start + local;
+                let mp_pct = 100.0 * res.mism_pos[local] / hw;
+                if mp_pct < best_pos[gi].mism_pct {
+                    best_pos[gi] = PolChoice {
+                        mism_pct: mp_pct,
+                        sym: sym_name.clone(),
+                        y: res.y_pos[local],
+                        x: res.x_pos[local],
+                    };
+                }
+
+                let mn_pct = 100.0 * mn[local] / hw;
+                if mn_pct < best_neg[gi].mism_pct {
+                    best_neg[gi] = PolChoice {
+                        mism_pct: mn_pct,
+                        sym: sym_name.clone(),
+                        y: yn[local],
+                        x: xn[local],
+                    };
+                }
+            }
+
+            start = end;
+        }
+
+        eprintln!(
+            "  sym {:>4}: done in {:.2} s",
+            sym_name,
+            t_sym.elapsed().as_secs_f64()
+        );
+    }
+
+    let best_any: Vec<f64> = (0..n)
+        .map(|i| best_pos[i].mism_pct.min(best_neg[i].mism_pct))
+        .collect();
+    let med = median(best_any.clone());
+    let p90 = percentile(best_any, 90.0);
+
+    let out: Vec<VideoFrameMatch> = (0..n)
+        .map(|i| VideoFrameMatch {
+            frame: i,
+            pos: best_pos[i].clone(),
+            neg: best_neg[i].clone(),
+        })
+        .collect();
+
+    std::fs::write(&out_json, serde_json::to_string(&out)?)?;
+    println!(
+        "Matched all {n} frames (SVD k={k}, sym8+flip, {threads}T) in {:.1} s | median={med:.2}%, p90={p90:.2}%",
+        t_all.elapsed().as_secs_f64()
+    );
+
+    Ok(())
+}
+
+fn slice_basis_ref(full: &svd::SvdBasis, idx: &[usize]) -> svd::SvdBasis {
+    let sub_coef = faer::Mat::<f32>::from_fn(idx.len(), full.k, |i, j| full.coef[(idx[i], j)]);
+
+    svd::SvdBasis {
+        k: full.k,
+        h: full.h,
+        w: full.w,
+        basis: full.basis.clone(),
+        singular_values: full.singular_values.clone(),
+        coef: sub_coef,
+        elapsed_svd_sec: full.elapsed_svd_sec,
+    }
+}
+
+fn run_full_svd(frames: PathBuf, k: usize, threads: usize) -> Result<()> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+        .ok();
+    let par = if threads <= 1 {
+        Par::Seq
+    } else {
+        Par::rayon(threads)
+    };
+    let ts = io::load_frames_pm1(&frames, 128)?;
+    let (m, h, w) = ts.dim();
+    let d = h * w;
+    let sl = ts.as_slice().expect("contiguous");
+    let a = faer::Mat::<f32>::from_fn(d, m, |r, c| sl[c * d + r]);
+    println!("A is {d} x {m}, threads={threads}");
+
+    let t0 = Instant::now();
+    let (_u, sv_r) = svd::randomized_svd(&a, k, k.max(24), 5, 42, par);
+    let t_rand = t0.elapsed().as_secs_f64();
+
+    let t1 = Instant::now();
+    let full = a.thin_svd().expect("faer thin_svd failed");
+    let t_full = t1.elapsed().as_secs_f64();
+    let s_full = full.S().column_vector();
+    let mut max_rel = 0.0f64;
+    for i in 0..sv_r.len() {
+        let rel = ((sv_r[i] - s_full[i]).abs() / s_full[i]) as f64;
+        max_rel = max_rel.max(rel);
+    }
+    println!(
+        "randomized k={k}: {t_rand:.3} s | faer full thin_svd: {t_full:.3} s | speedup {:.1}x | max rel sigma err {max_rel:.3e}",
+        t_full / t_rand
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Bench {
@@ -513,5 +712,14 @@ fn main() -> Result<()> {
             threads,
             out_json,
         } => run_breakeven(map4096, frames, eval_json, n_frames, threads, out_json),
+        Cmd::FullSvd { frames, k, threads } => run_full_svd(frames, k, threads),
+        Cmd::MatchVideo {
+            map,
+            frames,
+            k,
+            batch,
+            threads,
+            out_json,
+        } => run_match_video(map, frames, k, batch, threads, out_json),
     }
 }
