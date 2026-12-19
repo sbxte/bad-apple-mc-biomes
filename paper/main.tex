@@ -383,7 +383,7 @@ Correlation is linear in the template: correlating the map with a weighted sum o
 \tilde{C}_i(p) = \sum_{j=1}^{k} c_{ij}\, M_j(p).
 \label{eq:svd_combine}
 \end{equation}
-For a batch of frames this sum is one dense matrix--matrix product, between the matrix of coefficients and the stack of $k$ maps. Such a product is called a general matrix multiply (GEMM, or SGEMM in single precision), a routine of the standard BLAS interface~\cite{dongarra1990} that is heavily optimized on modern CPUs (here through \texttt{faer}~\cite{faer}). Because $\tilde{C}_i$ is only approximate, its best position need not be the true best. The matcher therefore keeps several candidates and checks them exactly: it divides the map into $8\times 8$ blocks and keeps only the highest-scoring offset of each block (non-maximum suppression, NMS, so that the candidates are not all neighbors of one another), takes the best $K = 50$ candidates for each polarity, and rescores them with the exact dot product of Eq.~\eqref{eq:xcorr_def} and Eq.~\eqref{eq:pm1_mism}. Fig.~\ref{fig:svdflow} shows the whole pipeline.
+For a batch of frames this sum is one dense matrix--matrix product, between the matrix of coefficients and the stack of $k$ maps. Such a product is called a general matrix multiply (GEMM, or SGEMM in single precision), a routine of the standard BLAS interface~\cite{dongarra1990} that is heavily optimized on modern CPUs (here through \texttt{faer}~\cite{faer}). Because $\tilde{C}_i$ is only approximate, its best position need not be the true best. The matcher therefore keeps several candidates and checks them exactly: it divides the map into $8\times 8$ blocks and keeps only the highest-scoring offset of each block (non-maximum suppression, NMS~\cite{neubeck2006}, which keeps local peaks so the candidates are not all neighbors; see Fig.~\ref{fig:svdflow}), takes the best $K = 50$ candidates for each polarity, and rescores them with the exact dot product of Eq.~\eqref{eq:xcorr_def} and Eq.~\eqref{eq:pm1_mism}. Fig.~\ref{fig:svdflow} shows the whole pipeline.
 
 \begin{figure*}[t]
 \centering
@@ -489,9 +489,9 @@ SVD $k=40$ + rescore & 10.39 & 2.76 & $17.7\times$ & $+0.03$~pp \\
 \label{fig:crossover}
 \end{figure}
 
-\textbf{Measured crossover.} Fig.~\ref{fig:crossover} pushes the rank far past the usual range (a separate 12-thread sweep over 100 frames, tiled FFT 6.80~ms/frame). SVD totals 2.41~ms at $k = 60$, 4.41~ms at $k = 120$, 5.97~ms at $k = 160$, and 7.12~ms at $k = 180$, so it meets FFT at $k \approx 174$, about $6\times$ the flop-count value of Eq.~\eqref{eq:breakeven} (the combine step alone crosses a little later). The matrix multiply sustains over 200~GFLOPS (billions of flops per second) throughout, while the 2D inverse real FFT, counted as $2.5P\log_2 P$ flops over its measured time, reaches about 13~GFLOPS on 1 thread and 17--35~GFLOPS on 12 threads. The ratio $R_{\mathrm{GEMM}}/R_{\mathrm{FFT}}$ in \eqref{eq:breakeven_hw} is therefore roughly $5$--$9\times$. NMS and rescoring add a roughly fixed 0.8--1.0~ms per frame, which explains why the real crossover sits below the combine-only estimate. On a $4096^2$ map the ranking is the same: $k = 60$ takes 13.06~ms against 28.50~ms for tiled FFT.
+\textbf{Measured crossover.} Fig.~\ref{fig:crossover} pushes the rank far past the usual range (a separate 12-thread sweep over 100 frames, tiled FFT 6.80~ms/frame). SVD totals 2.41~ms at $k = 60$, 4.41~ms at $k = 120$, 5.97~ms at $k = 160$, and 7.12~ms at $k = 180$, so it meets FFT at $k \approx 174$, about $6\times$ the flop-count value of Eq.~\eqref{eq:breakeven}. The matrix multiply sustains over 200~GFLOPS (billions of flops per second) throughout, while the 2D inverse real FFT, counted as $2.5P\log_2 P$ flops over its measured time, reaches about 13~GFLOPS on 1 thread and 17--35~GFLOPS on 12 threads. The ratio $R_{\mathrm{GEMM}}/R_{\mathrm{FFT}}$ in \eqref{eq:breakeven_hw} is therefore roughly $5$--$9\times$. NMS and rescoring (Section~\ref{sec:svd}-B) add a roughly fixed 0.8--1.0~ms per frame, which explains why the real crossover sits below the combine-only estimate. On a $4096^2$ map the ranking is the same: $k = 60$ takes 13.06~ms against 28.50~ms for tiled FFT.
 
-Two caveats apply. First, the advantage is smaller on one thread: SVD is $1.5$--$1.9\times$ faster than tiled FFT on 1 thread versus $2.6$--$4.2\times$ on 12, because the FFT scales poorly across cores ($2.2\times$) while the SVD path scales better ($3.8$--$4.8\times$). On 1 thread, NMS (about 6.1~ms/frame) and rescoring take 59--73\% of the runtime. Second, the crossover depends on this FFT code (\texttt{rustfft}/\texttt{realfft}, row--column); a more tuned library such as FFTW~\cite{frigo2005} could narrow the gap.
+Two caveats apply. First, the advantage is smaller on one thread: SVD is $1.5$--$1.9\times$ faster than tiled FFT on 1 thread versus $2.6$--$4.2\times$ on 12, because the FFT scales poorly across cores ($2.2\times$) while the SVD path scales better ($3.8$--$4.8\times$). Second, the crossover depends on this FFT code (\texttt{rustfft}/\texttt{realfft}, row--column); a more tuned library such as FFTW~\cite{frigo2005} could narrow the gap.
 
 \subsection{Rotation, Null Model, and Visual Results}
 On a 40-frame evenly spaced subset ($2048^2$, \texttt{1:4}, \texttt{ocean}), finer rotation steps lower the median mismatch from 8.63\% (\texttt{sym8}, 63~ms/frame) to 6.91\% ($15^\circ$, 401~ms) and 6.71\% ($5^\circ$, 1,276~ms). About 90\% of the $5^\circ$ gain is already captured at $15^\circ$ at $3.2\times$ lower cost.
@@ -509,7 +509,7 @@ The exact-frame search of Section~\ref{sec:exact} answers ``does this frame exis
 
 \begin{figure*}[!t]
 \centering
-\figfile{fig_split_examples.png}{0.66\textwidth}
+\figfile{fig_split_examples.png}{0.58\textwidth}
 \caption{Three frames (30th, 50th, and 70th percentile) as the original, the exact $1\times 1$ match, a $2\times 2$ mosaic, and a $4\times 4$ mosaic, with the matcher's mismatch on the binary map.}
 \label{fig:splitex}
 \end{figure*}
@@ -527,7 +527,7 @@ This paper searched an unmodified Minecraft biome map for each \textit{Bad Apple
 
 \textbf{Matching quality.} With the exact FFT matcher on the \texttt{1:4} map, the median mismatch is 8.68\% at $2048^2$ cells and 7.47\% at $4096^2$, and 6.74\% at $8192^2$ (Section~\ref{sec:results}-B). Rotations in $5^\circ$ steps (Section~\ref{sec:rotation}) lower the median from 8.63\% to 6.71\% on the 40-frame subset (Section~\ref{sec:results}-D). Relaxing the exact-frame requirement helps far more than enlarging the map: matching $2\times 2$ and $4\times 4$ tiles of each frame independently lowers the median to 3.29\% and 1.16\% (Section~\ref{sec:results}-E, Fig.~\ref{fig:splitex}), because a small tile can follow a sharp contour that a whole frame cannot. Those videos are labeled as mosaics of exact sub-frames.
 
-\textbf{Speed.} On 12 threads, SVD matching is 2.6--4.2$\times$ faster than tiled FFT and 18--28$\times$ faster than popcount with almost no extra mismatch (Table~\ref{tab:timing}). The measured break-even rank $k \approx 174$ (Fig.~\ref{fig:crossover}) is about $6\times$ the flop-count prediction of Eq.~\eqref{eq:breakeven}, consistent with matrix multiplication running much closer to peak hardware speed than a 2D FFT (Eq.~\eqref{eq:breakeven_hw}). The full video is matched in 191~s over the eight rectangle orientations; smoothing the match over time costs about 0.4~pp of median mismatch (Section~\ref{sec:results}-F).
+\textbf{Speed.} On 12 threads, SVD matching is 2.6--4.2$\times$ faster than tiled FFT and 18--28$\times$ faster than popcount with almost no extra mismatch (Table~\ref{tab:timing}). The measured break-even rank $k \approx 174$ (Fig.~\ref{fig:crossover}) is about $6\times$ the flop-count prediction of Eq.~\eqref{eq:breakeven}, consistent with matrix multiplication running much closer to peak hardware speed than a 2D FFT (Eq.~\eqref{eq:breakeven_hw}). The full video is matched in 191~s over the eight rectangle orientations; smoothing over time costs about 0.4~pp (Section~\ref{sec:results}-F).
 
 \textbf{Limitations.} All results use one seed (\texttt{seed = 1}) and one machine. Scale and split were chosen on the same 200 frames used for reporting (Section~\ref{sec:results}-A). SVD matching is approximate and relies on exact rescoring of its top candidates (Section~\ref{sec:svd}-B). The crossover-gap explanation (compute-bound matrix multiply versus memory-bound FFT, Section~\ref{sec:svd}-D) was inferred, not profiled, and the crossover rank depends on the FFT libraries used. The circular-harmonic and random-map results (Sections~\ref{sec:rotation} and~\ref{sec:results}-D) come from separate experiments outside the repository. The search never enlarges or shrinks the frame relative to the map. Such a zoom search was not tested; it might fit some details better, but it would probably still lose to the mosaic approach, since the remaining mismatch comes mainly from contour shape and not from size.\ref{sec:svd}).
 
@@ -551,12 +551,12 @@ The Rust implementation and experiment scripts used in this paper are available 
 \end{center}
 \noindent Dengan ini saya menyatakan bahwa makalah yang saya tulis ini adalah tulisan saya sendiri, bukan saduran, atau terjemahan dari makalah orang lain, dan bukan plagiasi.
 
-\vspace{1.2em}
+\vspace{0.5em}
 \begin{flushright}
 Bandung, 22 Desember 2026\\[0.3em]
 % The hand-written signature is kept out of the public repository (see .gitignore);
 % without paper/signature.jpg the build leaves blank space for it.
-\IfFileExists{signature.jpg}{\includegraphics[height=1.25cm]{signature.jpg}\\[0.2em]}{\rule{0pt}{1.6cm}\\}
+\IfFileExists{signature.jpg}{\includegraphics[height=1.1cm]{signature.jpg}\\[0.2em]}{\rule{0pt}{1.4cm}\\}
 Author Name\\
 00000000
 \end{flushright}
