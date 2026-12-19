@@ -104,13 +104,68 @@ A complex number $z = a + bi$ with $i^2 = -1$ is a point $(a, b)$ in the plane. 
 \label{fig:rotation}
 \end{figure}
 
-\subsection{DFT and FFT}
-The 2D Discrete Fourier Transform (DFT) rewrites an $M\times N$ image as a sum of complex waves $e^{-2\pi i (ky/M + lx/N)}$. Each coefficient is just the dot product of the image with one wave (using the conjugate, so lengths stay consistent), so the DFT is a change to a basis of mutually perpendicular vectors. The convolution theorem~\cite{oppenheim2010} then says that sliding a template over an image becomes a pointwise product in this new basis:
+\subsection{From Rotation to the Fourier Transform}
+The Fourier transform is the rotation of the previous subsection, repeated. Start with $N$ points spaced evenly around the unit circle, the $N$-th roots of unity $\omega^n$ with $\omega = e^{-2\pi i/N}$ (Fig.~\ref{fig:roots}). Multiplying by $\omega$ turns a point by one step of $360^\circ/N$ clockwise, so the powers $1, \omega, \omega^2, \dots$ walk once around the circle and come back to 1 after $N$ steps.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,>=Stealth,scale=1.25]
+  \draw[black!40] (0,0) circle (1);
+  \draw[->,black!50] (-1.3,0) -- (1.45,0) node[right] {Re};
+  \draw[->,black!50] (0,-1.3) -- (0,1.4) node[above] {Im};
+  \foreach \n in {0,...,7}{
+    \fill[red!70!black] ({cos(-45*\n)},{sin(-45*\n)}) circle (1.6pt);
+  }
+  \node[anchor=west] at (1.05,0.12) {$\omega^0\!=\!1$};
+  \node[anchor=north west] at (0.72,-0.75) {$\omega^1$};
+  \node[anchor=north] at (0,-1.05) {$\omega^2$};
+  \node[anchor=north east] at (-0.72,-0.75) {$\omega^3$};
+  \node[anchor=east] at (-1.05,0.12) {$\omega^4\!=\!-1$};
+  \draw[->,thick] (0.55,0) arc (0:-45:0.55);
+  \node at (0.82,-0.18) {$\frac{360^\circ}{8}$};
+\end{tikzpicture}
+\caption{The eight 8th roots of unity. Multiplying by $\omega$ moves each point one step clockwise. Note that $\omega^{4} = -1$, a half turn.}
+\label{fig:roots}
+\end{figure}
+
+\paragraph{The DFT as a dot product.} Take a signal $x = (x_0, \dots, x_{N-1})$. For each frequency $k$, build the vector $w_k = (\omega^{kn})_{n=0}^{N-1}$: a wave that makes $k$ full turns over the signal. The $k$-th Fourier coefficient is how much $x$ agrees with that wave,
 \begin{equation}
-C = \mathcal{F}^{-1}\!\Bigl(\mathcal{F}(S) \cdot \overline{\mathcal{F}(F_{\mathrm{pad}})}\Bigr).
+X_k = \sum_{n=0}^{N-1} x_n\, \omega^{kn} = \langle x, \overline{w_k}\rangle,
+\label{eq:dft_def}
+\end{equation}
+the same agreement score as in the first subsection, only with complex entries. These $N$ waves are mutually perpendicular: for $k \neq l$ the sum $\sum_n \omega^{(k-l)n}$ adds up $N$ evenly spaced points on the unit circle, and such points cancel to zero, exactly like the spokes of Fig.~\ref{fig:roots}. So the DFT is a change from the usual basis to an orthogonal basis of waves, with the matrix $F_{kn} = \omega^{kn}$ satisfying $F\overline{F}^{\top} = N I$.
+
+\paragraph{Why sliding becomes multiplying.} Shifting a signal by $s$ steps multiplies its $k$-th wave by the unit complex number $\omega^{ks}$, that is, it \emph{rotates} the coefficient without changing its length. Sliding a template over an image therefore acts on each frequency separately, by rotation and scaling of one complex number. This is the convolution theorem~\cite{oppenheim2010}: the correlation of Eq.~\eqref{eq:xcorr_def} becomes a pointwise product in the wave basis,
+\begin{equation}
+C = \mathcal{F}^{-1}\!\Bigl(\mathcal{F}(S) \cdot \overline{\mathcal{F}(F_{\mathrm{pad}})}\Bigr),
 \label{eq:conv_thm}
 \end{equation}
-A direct DFT of $P$ entries costs $O(P^2)$, but the FFT~\cite{cooley1965,golub2013} reorganizes it to about $5\,P\log_2 P$ real operations. For real-valued input, half the spectrum is redundant, giving about $2.5\,P\log_2 P$.
+where for images the 2D transform is just the 1D transform applied along every row and then along every column.
+
+\paragraph{The FFT.} Evaluating Eq.~\eqref{eq:dft_def} for all $N$ values of $k$ is a matrix--vector product costing $N^2$ operations. The FFT~\cite{cooley1965,golub2013} removes most of it with one observation. Split $x$ into its even-indexed and odd-indexed entries, and let $E_k$ and $O_k$ be their DFTs of length $N/2$. Then
+\begin{equation}
+X_k = E_k + \omega^{k} O_k, \qquad X_{k+N/2} = E_k - \omega^{k} O_k,
+\label{eq:fft_split}
+\end{equation}
+because $\omega^{N/2} = -1$: moving $N/2$ frequencies further is a half turn, which only flips the sign (Fig.~\ref{fig:roots}). One transform of size $N$ is thus two of size $N/2$ plus $N$ cheap combine steps (Fig.~\ref{fig:butterfly}). Repeating the split $\log_2 N$ times gives about $N\log_2 N$ operations instead of $N^2$. For a map of $P$ cells this is about $5\,P\log_2 P$ real operations, and about $2.5\,P\log_2 P$ for real-valued input since half of the spectrum is redundant.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,>=Stealth,
+  blk/.style={draw,rounded corners=1pt,minimum height=0.8cm,minimum width=1.5cm,align=center}]
+  \node[blk] (e) at (0,0.6) {DFT of even\\ entries, size $N/2$};
+  \node[blk] (o) at (0,-0.6) {DFT of odd\\ entries, size $N/2$};
+  \node[circle,draw,inner sep=1pt] (p) at (2.5,0.6) {$+$};
+  \node[circle,draw,inner sep=1pt] (m) at (2.5,-0.6) {$-$};
+  \draw[->] (e) -- (p); \draw[->] (e) -- (m);
+  \draw[->] (o) -- node[above,pos=0.35] {$\times\omega^{k}$} (p);
+  \draw[->] (o) -- (m);
+  \node[right] at (2.8,0.6) {$X_k$};
+  \node[right] at (2.8,-0.6) {$X_{k+N/2}$};
+\end{tikzpicture}
+\caption{One FFT step (Eq.~\eqref{eq:fft_split}): two half-size transforms are combined into one full-size transform with an addition, a subtraction, and a rotation by $\omega^k$.}
+\label{fig:butterfly}
+\end{figure}
 
 \subsection{Singular Value Decomposition}
 Any real matrix $A \in \mathbb{R}^{m \times n}$ factors as
@@ -433,9 +488,9 @@ All 6,572 frames ($2048^2$, \texttt{1:4}, \texttt{sym8 + flip}, SVD $k = 20$) ar
 \section{Conclusion and Limitations}
 \label{sec:conclusion}
 % ==============================================================================
-This paper treated the search for \textit{Bad Apple!!} frames in an unmodified Minecraft biome map as $\pm 1$ template matching, where counting mismatches is a dot product, the FFT scores every position at once, and the SVD compresses the 6,572 frames into a small basis. Vanilla maps reach 8.68\% median mismatch at $2048^2$ and 7.47\% at $4096^2$, and $5^\circ$ rotation search lowers the median from 8.63\% to 6.71\% on a 40-frame subset. SVD matching runs 2.6--4.2$\times$ faster than tiled FFT and 18--28$\times$ faster than popcount on 12 threads, with almost no mismatch loss, and the real crossover rank ($k \approx 174$) is about $6\times$ the flop-count prediction, because matrix multiplication runs much closer to peak hardware speed than a 2D FFT. The full video is matched in 191~s.
+This paper treated the search for \textit{Bad Apple!!} frames in an unmodified Minecraft biome map as $\pm 1$ template matching, where counting mismatches is a dot product, the FFT scores every position at once, and the SVD compresses the 6,572 frames into a small basis. Vanilla maps reach 8.68\% median mismatch at $2048^2$ and 7.47\% at $4096^2$, and $5^\circ$ rotation search lowers the median from 8.63\% to 6.71\% on a 40-frame subset. SVD matching runs 2.6--4.2$\times$ faster than tiled FFT and 18--28$\times$ faster than popcount on 12 threads, with almost no mismatch loss, and the real crossover rank ($k \approx 174$) is about $6\times$ the flop-count prediction, because matrix multiplication runs much closer to peak hardware speed than a 2D FFT. The full video is matched in 191~s. Relaxing the exact-frame requirement helps far more than a larger map: matching $2\times 2$ and $4\times 4$ tiles independently drops the median to 3.29\% and 1.16\%, because a small tile can follow a sharp contour that a whole frame cannot, but those videos are mosaics and are labeled that way.
 
-\textbf{Limitations.} Results use one seed and one machine; scale and split were tuned on the same 200 frames used for reporting; SVD matching is approximate (it relies on exact rescoring of top candidates); the hardware explanation was inferred, not profiled; the crossover depends on this FFT library; and circular harmonics were tested only in the slower prototype. Future work includes nearest-neighbor search over projected window embeddings for multi-seed searches, per-frame selection among several biome splits, camera-path smoothing between consecutive frames, and rotated-basis SVD.
+\textbf{Limitations.} Results use one seed and one machine; scale and split were tuned on the same 200 frames used for reporting; SVD matching is approximate (it relies on exact rescoring of top candidates); the hardware explanation was inferred, not profiled; the crossover depends on this FFT library; and circular harmonics were tested only in the slower prototype. The search also keeps the template at a fixed scale: it may rotate, mirror and flip the frame, but it cannot enlarge or shrink it relative to the map. Allowing zoom could fit some details better, though we expect it would still lose to the mosaic approach, since the mismatch comes mainly from contour shape and not from size. This was not tested. Future work includes nearest-neighbor search over projected window embeddings for multi-seed searches, per-frame selection among several biome splits, camera-path smoothing between consecutive frames, and rotated-basis SVD.
 
 % ==============================================================================
 \section*{Appendix}
