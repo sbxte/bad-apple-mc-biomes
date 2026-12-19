@@ -54,10 +54,10 @@ Temporally smooth rotation search for the video (15-degree sweep, 64 candidates 
 chunked and resumable; split frame ranges across machines and merge afterwards):
 ```bash
 ./target/release/badapple-mc sweep-video --start 0 --end 6572 --step-deg 15 --out-json ../out/sw.json --resume
-python3 scripts/merge_matches.py out/merged.json out/sw.json      # merges chunks, checks for gaps
-python3 scripts/smooth_matches.py --matches out/merged.json --out out/path.json \
-    --lam-pol 12 --lam-pos 8 --pos-cap 48 --lam-rot 6 --lam-mir 8   # Viterbi over candidates
-python3 scripts/render_video.py --path out/path.json --out out/badapple_smooth.mp4
+./target/release/badapple-mc merge --out ../out/merged.json ../out/sw.json       # merges chunks, checks for gaps
+./target/release/badapple-mc smooth --matches ../out/merged.json --out ../out/path.json \
+    --lam-pol 12 --lam-pos 8 --pos-cap 48 --lam-rot 6 --lam-mir 8                # Viterbi over candidates
+./target/release/badapple-mc render --path ../out/path.json --out ../out/badapple_smooth.mp4 [--audio /path/to/badapple.mp4]
 ```
 
 Mosaic variant: split every frame into R x C tiles and match each tile independently
@@ -66,14 +66,17 @@ mosaic of exact sub-frames and the rendered video says so in its bar:
 ```bash
 ./target/release/badapple-mc match-video --split 2 2 --eval-only --k 20 --out-json ../out/split22.json  # 200 frozen frames
 ./target/release/badapple-mc match-video --split 4 4 --k 20 --batch 1024 --out-json ../out/split44.json  # full video
-python3 scripts/render_video.py --split-matches out/split44.json --grid --out out/badapple_mosaic_4x4.mp4
+./target/release/badapple-mc render --split-matches ../out/split44.json --grid --out ../out/badapple_mosaic_4x4.mp4
 ```
 
-Render the matched frames into a side-by-side video (polarity Viterbi smoothing,
-true-sampled biomes via `cubiomes_render batch`, H.264 via `ffmpeg`):
+Render plain `match-video` output (polarity Viterbi smoothing, true-sampled biomes via
+`cubiomes_render batch`, H.264 via `ffmpeg`):
 ```bash
-python3 scripts/render_video.py --matches out/matches.json --out out/badapple.mp4
+./target/release/badapple-mc render --matches ../out/matches.json --out ../out/badapple.mp4
 ```
+*(The earlier Python scripts `scripts/merge_matches.py`, `scripts/smooth_matches.py`, and
+`scripts/render_video.py` are kept as a parity reference until removed.)*
+
 Stack a `1x1` exact-frame video with `2x2` and `4x4` mosaic videos into a single labeled
 comparison video (`1280×1280`, H.264 CRF 20, optional audio stream copy and duration cap):
 ```bash
@@ -85,7 +88,7 @@ scripts/make_comparison_video.sh \
     out/badapple_vanilla_2048_k20.mp4 out/badapple_mosaic_2x2.mp4 out/badapple_mosaic_4x4.mp4 \
     out/comparison_10s.mp4 --seconds 10
 ```
-Python scripts need `numpy`, `pillow` (video), `matplotlib` (figures), and `ffmpeg` on `PATH`.
+Figure scripts need `numpy` and `matplotlib`; video rendering requires `ffmpeg` on `PATH` and the compiled `cubiomes_render` C helper.
 
 Regenerate the paper figures (all vector PDFs under `paper/figures/`):
 ```bash
