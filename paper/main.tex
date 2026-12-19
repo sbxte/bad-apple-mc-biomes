@@ -2,16 +2,22 @@
 
 % Packages
 \usepackage{cite}
-\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{amsmath,amssymb,amsfonts,mathtools}
 \usepackage{graphicx}
 \usepackage{textcomp}
 \usepackage{xcolor}
 \usepackage{booktabs}
+\usepackage{placeins}
 \usepackage{fancyhdr}
 \usepackage{hyperref}
 \usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc,positioning}
 
 \graphicspath{{figures/}}
+
+% Include a figure file, or a visible placeholder box while it is still missing.
+\newcommand{\figfile}[2]{\IfFileExists{figures/#1}{\includegraphics[width=#2]{#1}}{\fbox{\parbox{\dimexpr#2-2\fboxsep-2\fboxrule\relax}{\centering\small [missing: \detokenize{#1}]}}}}
 
 % Course footer matching ITB IF2123 makalah convention
 \fancypagestyle{plain}{
@@ -37,247 +43,387 @@ E-mail: sbxte0@gmail.com, 00000000@std.stei.itb.ac.id}
 \thispagestyle{plain}
 
 \begin{abstract}
-Playing the black-and-white shadow-art video \textit{Bad Apple!!} inside Minecraft is usually done by modifying world generation or placing blocks to force each frame into the world. This paper tries the opposite: leaving vanilla world generation untouched and searching an unmodified Minecraft biome map (seed~1, Minecraft 1.21 Winter Drop via \texttt{cubiomes}) for regions that already look like each of the 6,572 frames. By encoding both the binarized biome map and the downscaled $64\times 48$ frames as $+1$ and $-1$, counting pixel mismatches becomes a simple dot product (cross-correlation), and checking the color-inverted frame comes for free. We compare three ways to run this search on a fixed 200-frame test set: an exact bit-packed \texttt{uint64} popcount brute-force baseline, tiled 2D real FFT correlation, and SVD-compressed template matching, which compresses all 6,572 frames into $k$ basis images and scores frames with a batched matrix multiply followed by exact top-$K$ rescoring. A simple operation-count model predicts SVD should only beat FFT when $k < 1.25\log_2 P \approx 27.5$ on a $2048^2$ map. In practice, SVD beats FFT even at $k = 40$ (2.63~ms vs.\ 12.71~ms per frame on 12 threads, with $+0.00$ percentage points of median mismatch loss) because matrix multiplication uses the CPU much more efficiently than a 2D FFT. We also test arbitrary-angle rotations (cutting median mismatch from 8.63\% to 6.50\% at $5^\circ$ steps) and report circular harmonics as a negative result because sharp binary silhouettes need too many harmonics to be fast.
+Playing the black-and-white shadow-art video \textit{Bad Apple!!} inside Minecraft is usually done by modifying world generation. This paper leaves world generation untouched and instead searches an unmodified biome map (seed~1, Minecraft 1.21 via \texttt{cubiomes}) for places that already look like each of the 6,572 frames. Encoding the map and the $64\times 48$ frames as $+1$ and $-1$ turns counting mismatched pixels into a dot product, so a single cross-correlation scores every position at once, and the color-inverted frame comes for free. Two linear-algebra tools make the search fast: the Fast Fourier Transform, which uses complex numbers to compute all correlations together, and the singular value decomposition (SVD), which compresses all 6,572 frames into a few dozen basis images. An operation-count model predicts that SVD should win only up to a rank of about 28, yet in a Rust implementation it still beats tiled FFT at $k = 40$ (2.76~ms vs.\ 7.20~ms per frame on 12 threads, $+0.03$ percentage points of median mismatch), and the measured crossover is $k \approx 174$. The whole 6,572-frame video is matched in 191~s. Searching arbitrary rotation angles lowers the median mismatch from 8.63\% to 6.71\% on a 40-frame subset, while circular harmonics, an elegant alternative for rotation, turn out to be a negative result.
 \end{abstract}
 
 \begin{IEEEkeywords}
-singular value decomposition, fast Fourier transform, cross-correlation, template matching, randomized SVD, Minecraft biome generation
+singular value decomposition, fast Fourier transform, complex numbers, cross-correlation, template matching, Minecraft
 \end{IEEEkeywords}
 
 % ==============================================================================
 \section{Introduction}
 \label{sec:intro}
 % ==============================================================================
-\textit{Bad Apple!!} is a 219-second black-and-white silhouette animation (6,572 frames at 30~fps) that is often used to test whether a system can display video on unusual media. Inside Minecraft, prior work such as Klinbee's \textit{Bad Apple World Preset} mod~\cite{klinbee_badapple} plays the video by changing the world generator so that biomes and terrain are forced into the shape of each frame. That approach alters the game to fit the video.
+\textit{Bad Apple!!} is a 219-second black-and-white silhouette animation (6,572 frames at 30~fps) that people like to play on unusual media, because two flat colors survive almost any display. Inside Minecraft, Klinbee's \textit{Bad Apple World Preset} mod~\cite{klinbee_badapple} plays it by changing the world generator so that terrain is forced into the shape of each frame. That approach alters the game to fit the video.
 
-This paper asks a different question: can we play \textit{Bad Apple!!} using regions that already exist in an \emph{unmodified, vanilla} Minecraft world? Using \texttt{cubiomes}~\cite{cubiomes}, we generate the standard Overworld biome map of a fixed vanilla seed, turn it into a two-color map (for example, land versus ocean), and search for the region that best matches each frame under shifts, rotations, and color inversion. Every matched frame then has a real world coordinate that any player can teleport to in vanilla Minecraft.
+This paper asks the opposite question: can the video be played using places that already exist in an \emph{unmodified, vanilla} Minecraft world? Using \texttt{cubiomes}~\cite{cubiomes}, the standard Overworld biome map of one fixed seed is generated and reduced to two colors (ocean versus land). For each frame, the best-matching region of this map is then searched under shifts, rotations, mirroring, and color inversion. Every matched frame ends up with a real world coordinate that any player can walk to in vanilla Minecraft.
 
-Framed this way, the problem is binary template matching~\cite{lewis1995}. Checking every possible position of a $64\times 48$ frame inside a $2048\times 2048$ map means testing nearly four million windows for each of the 6,572 frames. Two tools from linear algebra and complex numbers make this search practical~\cite{munir_algeo}:
-\begin{enumerate}
-    \item \textbf{Complex numbers and the FFT:} encoding the map and frames as $+1$ and $-1$ turns pixel mismatch counting into a 2D cross-correlation, which a 2D Fast Fourier Transform (FFT) computes at all positions at once using complex exponentials and conjugates~\cite{cooley1965}.
-    \item \textbf{Singular Value Decomposition (SVD):} because cross-correlation is linear, stacking all 6,572 frames into a matrix and keeping its top $k$ left singular vectors~\cite{eckart1936,halko2011} replaces thousands of per-frame FFTs with $k$ basis FFTs, a batched matrix multiply, and exact checks on the top $K$ candidates.
-\end{enumerate}
+Seen this way, the task is binary template matching~\cite{lewis1995}, and it is a good excuse to use three tools from this course~\cite{munir_algeo}: the \textbf{dot product}, which measures how well two images agree; \textbf{complex numbers}, which give the Fast Fourier Transform (FFT) and compute all dot products of a sliding window at once~\cite{cooley1965}; and the \textbf{singular value decomposition (SVD)}, which compresses thousands of frames into a few basis images~\cite{eckart1936,halko2011}. The question this paper tests is when the SVD shortcut is actually faster than the exact FFT, and why the simple operation-count answer turns out to be wrong on a real computer.
 
-The main question we test is whether SVD compression is actually faster than exact FFT in practice, and why. Counting raw arithmetic operations suggests SVD should only win when $k < 1.25\log_2 P$. On a real CPU, however, matrix multiplication reuses data in cache very well while a 2D FFT jumps around in memory, which shifts the practical break-even point far higher.
+A previous student paper in this course applied SVD to Minecraft terrain heightmaps for compression and smoothing~\cite{zahid2025}. This paper differs in both data and goal: it searches real vanilla biome maps, and uses SVD to compress the \emph{templates} being searched for.
 
-This paper focuses on single-seed Overworld biome maps at sea level (\texttt{seed = 1}, Minecraft 1.21 Winter Drop, \texttt{y = 15}) and $64\times 48$ binary frames. Multi-seed searches, weighted pixel costs, per-frame biome split selection, and video smoothing are left out of the main frozen benchmarks and noted briefly in Section~\ref{sec:conclusion}.
+\textbf{Scope.} This paper will compare three exact or near-exact search methods on one seed, at sea level, for $64\times 48$ binary frames, and report mismatch and speed. It will not search multiple seeds, optimize biome choice per frame, or change the game in any way.
 
 % ==============================================================================
 \section{Theoretical Foundations}
 \label{sec:theory}
 % ==============================================================================
-\subsection{Dot Product and 2D Cross-Correlation}
-For two real vectors $a, b \in \mathbb{R}^d$, their dot product is $\langle a, b \rangle = \sum_{i=1}^{d} a_i b_i$, and its magnitude is bounded by $|\langle a, b \rangle| \le \|a\|_2 \|b\|_2$, where $\|a\|_2 = \sqrt{\langle a, a \rangle}$ is the Euclidean norm~\cite{munir_algeo}. Extending this to 2D images, the \emph{cross-correlation} of a large map $S \in \mathbb{R}^{H \times W}$ with a smaller template $F \in \mathbb{R}^{h \times w}$ at top-left offset $p = (y, x)$ is simply the dot product of $F$ with the $h\times w$ window of $S$ starting at $p$:
+\subsection{Dot Product and Correlation}
+A vector is a list of numbers, and an image with $h$ rows and $w$ columns can be flattened into a vector of length $hw$. The dot product of two vectors $a, b \in \mathbb{R}^d$ is $\langle a, b \rangle = \sum_i a_i b_i = \|a\|\,\|b\|\cos\theta$, where $\theta$ is the angle between them~\cite{munir_algeo}. It is large when the vectors point the same way, zero when they are perpendicular, and negative when they point opposite ways, so it works as an agreement score.
+
+If both vectors contain only $+1$ and $-1$, each position where they agree adds $+1$ and each position where they differ adds $-1$. Section~\ref{sec:exact} builds the whole method on this fact.
+
+The \emph{cross-correlation} of a large map $S \in \mathbb{R}^{H \times W}$ with a small template $F \in \mathbb{R}^{h \times w}$ slides $F$ over $S$ and takes this dot product at every offset $p = (y, x)$:
 \begin{equation}
 C(y, x) = \sum_{r=0}^{h-1}\sum_{c=0}^{w-1} S(y+r,\, x+c)\, F(r, c).
 \label{eq:xcorr_def}
 \end{equation}
-Computing \eqref{eq:xcorr_def} directly for every valid offset takes $O(P hw)$ operations, where $P = (H - h + 1)(W - w + 1)$ is the number of valid positions.
+Doing this directly for all $P = (H - h + 1)(W - w + 1)$ valid offsets costs $O(P\,hw)$ operations.
 
-\subsection{Complex Numbers, 2D DFT, and the FFT}
-A complex number $z = a + bi$ ($i^2 = -1$) has complex conjugate $\bar{z} = a - bi$ and can be written in polar form using Euler's formula $e^{i\theta} = \cos\theta + i\sin\theta$~\cite{munir_algeo}. The 2D Discrete Fourier Transform (DFT) $\mathcal{F}(X)$ represents an $M \times N$ image as a sum of 2D complex waves $e^{-2\pi i (ky/M + lx/N)}$.
+\subsection{Complex Numbers and Rotation}
+A complex number $z = a + bi$ with $i^2 = -1$ is a point $(a, b)$ in the plane. Its conjugate $\bar z = a - bi$ is the mirror image across the real axis. In polar form, $z = re^{i\theta} = r(\cos\theta + i\sin\theta)$ by Euler's formula. Multiplying two complex numbers multiplies their lengths and \emph{adds their angles}, so multiplying by $e^{i\alpha}$, which has length 1, rotates a point by $\alpha$ around the origin and keeps its distance (Fig.~\ref{fig:rotation}). This is used twice: in the DFT below, and for rotating sampling coordinates in Section~\ref{sec:rotation}.
 
-By the convolution theorem~\cite{oppenheim2010}, sliding-window cross-correlation in space becomes pointwise multiplication by the complex conjugate in frequency space:
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,>=Stealth,scale=1.15]
+  \draw[->] (-0.3,0) -- (3.3,0) node[right] {Re};
+  \draw[->] (0,-0.3) -- (0,2.7) node[above] {Im};
+  % original grid of sample points
+  \foreach \u in {1.7,2.1,2.5}{\foreach \v in {0.1,0.4,0.7}{\draw[black!60] (\u,\v) circle (1.3pt);}}
+  % rotated grid of sample points
+  \begin{scope}[rotate=40]
+    \foreach \u in {1.7,2.1,2.5}{\foreach \v in {0.1,0.4,0.7}{\fill[red!70!black] (\u,\v) circle (1.3pt);}}
+  \end{scope}
+  \draw[->,thick] (1.15,0) arc (0:40:1.15);
+  \node at (0.8,0.3) {$\alpha$};
+  \node[black!70] at (2.6,-0.28) {$u+iv$};
+  \node[red!70!black] at (1.2,2.1) {$e^{i\alpha}(u+iv)$};
+\end{tikzpicture}
+\caption{Multiplying by $e^{i\alpha}$ rotates every point of a sampling grid by $\alpha$ about the origin. Section~\ref{sec:rotation} uses exactly this to sample the real map along tilted rows.}
+\label{fig:rotation}
+\end{figure}
+
+\subsection{DFT and FFT}
+The 2D Discrete Fourier Transform (DFT) rewrites an $M\times N$ image as a sum of complex waves $e^{-2\pi i (ky/M + lx/N)}$. Each coefficient is just the dot product of the image with one wave (using the conjugate, so lengths stay consistent), so the DFT is a change to a basis of mutually perpendicular vectors. The convolution theorem~\cite{oppenheim2010} then says that sliding a template over an image becomes a pointwise product in this new basis:
 \begin{equation}
 C = \mathcal{F}^{-1}\!\Bigl(\mathcal{F}(S) \cdot \overline{\mathcal{F}(F_{\mathrm{pad}})}\Bigr).
 \label{eq:conv_thm}
 \end{equation}
-A standard complex radix-2 Fast Fourier Transform (FFT)~\cite{cooley1965,golub2013} computes a transform of $P$ entries in roughly $5\,P\log_2 P$ real floating-point operations (additions and multiplications). When the input image is real-valued, the second half of its DFT is just the complex conjugate of the first half, so a \emph{real} FFT (\texttt{rfft2}/\texttt{irfft2}) only computes half the spectrum and takes about $2.5\,P\log_2 P$ real operations.
+A direct DFT of $P$ entries costs $O(P^2)$, but the FFT~\cite{cooley1965,golub2013} reorganizes it to about $5\,P\log_2 P$ real operations. For real-valued input, half the spectrum is redundant, giving about $2.5\,P\log_2 P$.
 
-\subsection{Singular Value Decomposition (SVD)}
-Any real matrix $A \in \mathbb{R}^{m \times n}$ can be factored as
+\subsection{Singular Value Decomposition}
+Any real matrix $A \in \mathbb{R}^{m \times n}$ factors as
 \begin{equation}
 A = U \Sigma V^\top,
 \label{eq:svd_def}
 \end{equation}
-where $U \in \mathbb{R}^{m \times m}$ and $V \in \mathbb{R}^{n \times n}$ have orthonormal columns ($U^\top U = I$, $V^\top V = I$), and $\Sigma$ is diagonal with non-negative singular values $\sigma_1 \ge \sigma_2 \ge \dots \ge \sigma_r \ge 0$ ($r = \min(m, n)$)~\cite{golub2013,munir_algeo}. Keeping only the first $k$ singular values and vectors gives the rank-$k$ approximation $A_k = U_k \Sigma_k V_k^\top$. By the Eckart--Young theorem~\cite{eckart1936}, $A_k$ minimizes the squared Frobenius error $\|A - \hat{A}\|_F^2$ over all rank-$k$ matrices, with residual error $\sum_{i > k} \sigma_i^2$.
+where $U$ and $V$ have orthonormal columns and $\Sigma \in \mathbb{R}^{m \times n}$ is rectangular diagonal with singular values $\sigma_1 \ge \sigma_2 \ge \dots \ge 0$~\cite{golub2013,munir_algeo}. Written as a sum,
+\begin{equation}
+A = \sum_i \sigma_i\, u_i v_i^\top,
+\label{eq:svd_sum}
+\end{equation}
+that is, $A$ is a stack of rank-one ``patterns'' $u_i v_i^\top$, each weighted by how important it is. Keeping only the first $k$ terms gives $A_k$. The Eckart--Young theorem~\cite{eckart1936} says $A_k$ is the best rank-$k$ approximation of $A$ in the Frobenius norm, with squared error $\sum_{i > k}\sigma_i^2$. Section~\ref{sec:svd} applies this to a matrix whose columns are video frames.
 
 % ==============================================================================
-\section{Exact Binary Template Matching via FFT}
-\label{sec:fft}
+\section{Problem Statement and Overview}
+\label{sec:problem}
 % ==============================================================================
-\subsection{The $\pm 1$ Correlation Identity}
-Let $S \in \{-1, +1\}^{H \times W}$ be a binarized map (land $= +1$, ocean $= -1$) and $F \in \{-1, +1\}^{h \times w}$ be a binarized video frame (white $= +1$, black $= -1$). For any valid top-left position $p = (y, x)$ where the frame fits completely inside the map ($0 \le y \le H - h$ and $0 \le x \le W - w$), every pixel satisfies $S(u+p)^2 = F(u)^2 = 1$. Expanding the squared difference gives
-\begin{align}
-\sum_{u} \bigl(S(u+p) - F(u)\bigr)^2
-&= \sum_{u} S(u+p)^2 + \sum_{u} F(u)^2 \nonumber \\
-&\quad - 2\sum_{u} S(u+p)F(u) \nonumber \\
-&= 2hw - 2C(p),
+\textbf{Input:} 6,572 binary frames $F \in \{-1,+1\}^{48\times 64}$ (white $= +1$) and a binary biome map $S \in \{-1,+1\}^{H\times W}$ (land $= +1$, ocean $= -1$). \textbf{Output:} for each frame, a window position $p$, a rotation angle $\alpha$, a mirror flag, and a polarity (the frame itself or its color inverse) that together minimize the fraction of mismatched pixels. A score of $0\%$ is a perfect match. Fig.~\ref{fig:overview} summarizes the pipeline.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,>=Stealth,box/.style={draw,rounded corners=2pt,align=center,inner sep=3pt,fill=black!4}]
+  % frame icon
+  \draw[fill=black] (0,0) rectangle (1.4,1.05);
+  \fill[white] (0.7,0.52) ellipse (0.22 and 0.36);
+  \node[align=center] at (0.7,-0.3) {frame\\$64{\times}48$, $\pm1$};
+  % map icon
+  \fill[blue!50!black!70] (3.6,0) rectangle (7.0,1.05);
+  \fill[green!45!black!60] (3.6,0) .. controls (4.1,0.9) and (4.9,0.9) .. (5.2,0) -- cycle;
+  \fill[green!45!black!60] (6.0,1.05) .. controls (6.2,0.4) and (6.6,0.4) .. (7.0,0.6) -- (7.0,1.05) -- cycle;
+  \draw (3.6,0) rectangle (7.0,1.05);
+  \node[align=center] at (5.3,-0.3) {biome map, ocean/land, $\pm1$};
+  % flow
+  \node[box] (m) at (3.5,-1.75) {slide over every position;\\also rotate, mirror, invert;\\count mismatched pixels};
+  \node[box] (b) at (3.5,-3.0) {best window: $(x,z)$, angle $\alpha$};
+  \node[box] (r) at (3.5,-3.9) {re-sample real biomes there $\rightarrow$ video};
+  \draw[->] (0.7,-0.65) |- (m.west);
+  \draw[->] (5.3,-0.65) |- (m.east);
+  \draw[->] (m) -- (b);
+  \draw[->] (b) -- (r);
+\end{tikzpicture}
+\caption{Overview. Both inputs are reduced to $\pm 1$ images, the best window is found by scoring all positions and orientations, and only the winning window is re-sampled from the real world generator.}
+\label{fig:overview}
+\end{figure}
+
+% ==============================================================================
+\section{Exact Matching with the FFT}
+\label{sec:exact}
+% ==============================================================================
+\subsection{The $\pm 1$ Identity}
+Let $S$ and $F$ be $\pm 1$ images, and let $p$ be an offset where the frame fits inside the map. Every entry squares to 1, so expanding the squared difference gives
+\begin{equation}
+\sum_{u} \bigl(S(u+p) - F(u)\bigr)^2 = 2hw - 2C(p),
 \label{eq:pm1_sq}
-\end{align}
-where $C(p) = \sum_{u} S(u+p)F(u)$ is the 2D cross-correlation (the dot product between the frame and the map window at $p$). Every matching pixel adds $+1$ to $C(p)$ and every mismatching pixel adds $-1$, so the exact number of wrong pixels is
+\end{equation}
+where $C(p)$ is the correlation of~\eqref{eq:xcorr_def}. A matching pixel contributes $0$ to the left side and a mismatching pixel contributes $4$, so the exact number of wrong pixels is
 \begin{equation}
 \mathrm{mismatches}(p) = \frac{hw - C(p)}{2}.
 \label{eq:pm1_mism}
 \end{equation}
+Fig.~\ref{fig:example} shows a hand-sized example. Minimizing mismatches is the same as maximizing $C(p)$. Better, because black and white are interchangeable in this video, the \emph{minimum} of $C(p)$ is the best match to the color-inverted frame $-F$ (with $(hw + C(p))/2$ mismatches) at no extra cost. With $\{0,1\}$ images, the window sum of $S^2$ would change at every position and need an extra summed-area table~\cite{lewis1995}.
 
-If we instead used $\{0, 1\}$ values, the local window sum $\sum_u S(u+p)^2$ would change at every position and would need an extra summed-area table~\cite{lewis1995}. With $\pm 1$ values, that term is constant, so minimizing pixel error is identical to maximizing $C(p)$. As a bonus, because black and white in \textit{Bad Apple!!} are interchangeable, minimizing $C(p)$ at the same time finds the best match to the color-inverted frame $-F$, with mismatch count $(hw + C(p))/2$, at zero extra cost.
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=0.40cm,y=0.40cm,font=\scriptsize]
+  \tikzset{cell/.style={draw=black!40,minimum size=0.40cm,inner sep=0pt}}
+  % map S (3 rows x 5 columns)
+  \foreach \r/\row in {0/{1,-1,-1,1,-1},1/{-1,1,-1,-1,1},2/{1,1,-1,1,1}}{
+    \foreach \v [count=\c from 0] in \row {
+      \ifnum\v>0
+        \node[cell,fill=white] at (\c+0.5,-\r-0.5) {$+$};
+      \else
+        \node[cell,fill=black!70,text=white] at (\c+0.5,-\r-0.5) {$-$};
+      \fi
+    }
+  }
+  \draw[red!70!black,very thick] (1,-1) rectangle (3,-3);
+  \node at (2.5,0.7) {map $S$};
+  % window copy
+  \foreach \r/\row in {0/{1,-1},1/{1,-1}}{
+    \foreach \v [count=\c from 0] in \row {
+      \ifnum\v>0
+        \node[cell,fill=white] at (7+\c+0.5,-\r-0.5-1) {$+$};
+      \else
+        \node[cell,fill=black!70,text=white] at (7+\c+0.5,-\r-0.5-1) {$-$};
+      \fi
+    }
+  }
+  \node at (8,-0.3) {window};
+  % frame F
+  \foreach \r/\row in {0/{1,-1},1/{1,1}}{
+    \foreach \v [count=\c from 0] in \row {
+      \ifnum\v>0
+        \node[cell,fill=white] at (11+\c+0.5,-\r-0.5-1) {$+$};
+      \else
+        \node[cell,fill=black!70,text=white] at (11+\c+0.5,-\r-0.5-1) {$-$};
+      \fi
+    }
+  }
+  \node at (12,-0.3) {frame $F$};
+  % agreement
+  \node[cell] at (15.5,-1.5) {$\checkmark$};
+  \node[cell] at (16.5,-1.5) {$\checkmark$};
+  \node[cell] at (15.5,-2.5) {$\checkmark$};
+  \node[cell,text=red!70!black] at (16.5,-2.5) {$\times$};
+  \node at (16,-0.3) {agree?};
+  \node[align=left] at (11.5,-4.3) {$C = 3 - 1 = 2$,\quad mismatches $= (4-2)/2 = 1$};
+\end{tikzpicture}
+\caption{A hand-sized example of \eqref{eq:pm1_mism}. Three of four pixels agree ($+3$), one disagrees ($-1$), so $C = 2$ and exactly one pixel is wrong. The inverted frame $-F$ would give $(4+2)/2 = 3$ mismatches.}
+\label{fig:example}
+\end{figure}
 
-\subsection{Weighted and Masked Templates}
-If each frame pixel has a non-negative weight $w(u) \ge 0$, the identity $(S(u+p) - F(u))^2 = 2 - 2S(u+p)F(u)$ still holds pixel by pixel, so
-\begin{align}
-\sum_{u} w(u)\bigl(S(u+p) - F(u)\bigr)^2
-&= 2W_{\mathrm{sum}} - 2C_w(p),
-\label{eq:weighted_id}
-\end{align}
-where $W_{\mathrm{sum}} = \sum_{u} w(u)$ and $C_w(p) = \sum_{u} S(u+p)\bigl(w(u)F(u)\bigr)$. The weighted mismatch fraction is $(W_{\mathrm{sum}} \mp C_w(p)) / (2W_{\mathrm{sum}})$. Because this is still a single cross-correlation with the modified template $T_w = w \odot F$, both the FFT and SVD matchers work with no changes. Setting $w(u) = 0$ outside a rotated frame's rectangle lets us ignore empty corners when matching arbitrary rotation angles.
+\textbf{Weighted and masked templates.} If each pixel has a weight $w(u) \ge 0$, the same algebra gives $\sum_u w(u)(S - F)^2 = 2W_{\mathrm{sum}} - 2C_w(p)$, with $W_{\mathrm{sum}} = \sum_u w(u)$ and $C_w$ the correlation of $S$ with $w \odot F$. It is still a single correlation, so setting $w = 0$ outside a rotated frame's rectangle lets the same machinery handle arbitrary angles (Section~\ref{sec:rotation}).
 
-\subsection{Tiled Real FFT Correlation and Exact Rounding}
-Using the convolution theorem \eqref{eq:conv_thm} with real 2D FFTs (\texttt{rfft2}/\texttt{irfft2}) evaluates all valid offsets at once in $O(P\log P)$ time. To keep memory small on large maps and keep working tiles inside CPU cache, we split the valid output into $T \times T$ tiles (default $T = 512$) whose input slices overlap by $h-1$ rows and $w-1$ columns, so every valid offset is computed once with no wrap-around at the borders.
+\subsection{All Positions at Once}
+Fig.~\ref{fig:fftflow} shows how \eqref{eq:conv_thm} replaces millions of separate dot products with two forward transforms, one pointwise product, and one inverse transform. To keep memory small and working data inside CPU cache, the map is cut into $T\times T$ input tiles ($T = 512$) that overlap by $h-1$ rows and $w-1$ columns. Each tile yields $(T-h+1)\times(T-w+1)$ valid offsets, so every offset is computed exactly once with no wrap-around at the borders.
 
-For unweighted $\pm 1$ inputs, $C(p)$ is an integer between $-3{,}072$ and $+3{,}072$. Single-precision (\texttt{float32}) FFT rounding error is around $10^{-3}$ (measured max error $3.66\times 10^{-4}$ against \texttt{float64} brute force), far below $0.5$. Rounding $C(p)$ to the nearest integer therefore recovers the exact mismatch count, which we verify against a bit-packed \texttt{uint64} popcount oracle (Section~\ref{sec:impl}).
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,>=Stealth,box/.style={draw,rounded corners=2pt,minimum height=0.55cm,inner sep=3pt,fill=black!4}]
+  \node[box] (s) at (0,0) {$S$};
+  \node[box] (f) at (0,-1.0) {$F_{\mathrm{pad}}$};
+  \node[box] (fs) at (1.6,0) {$\mathcal F(S)$};
+  \node[box] (ff) at (1.6,-1.0) {$\overline{\mathcal F(F_{\mathrm{pad}})}$};
+  \node[box] (m) at (3.7,-0.5) {$\odot$};
+  \node[box] (i) at (4.9,-0.5) {$\mathcal F^{-1}$};
+  \node[box] (c) at (6.4,-0.5) {$C(p)$ for all $p$};
+  \draw[->] (s) -- node[above] {FFT} (fs);
+  \draw[->] (f) -- node[above] {FFT} (ff);
+  \draw[->] (fs) -- (m);
+  \draw[->] (ff) -- (m);
+  \draw[->] (m) -- (i);
+  \draw[->] (i) -- (c);
+\end{tikzpicture}
+\caption{FFT correlation: transform the map and the (padded, conjugated) frame, multiply pointwise, and transform back. The result holds the score of every offset.}
+\label{fig:fftflow}
+\end{figure}
+
+\subsection{Exactness}
+For unweighted $\pm 1$ inputs, $C(p)$ is an integer between $-3{,}072$ and $+3{,}072$. The \texttt{float32} FFT error is about $10^{-3}$ (measured maximum $3.66\times 10^{-4}$ against a \texttt{float64} brute force), far below $0.5$, so rounding $C(p)$ to the nearest integer recovers the exact mismatch count. This is checked against a bit-packed \texttt{uint64} popcount matcher that packs each map row into 64-bit words and counts differing bits with \texttt{count\_ones()}.
 
 % ==============================================================================
 \section{SVD-Compressed Template Matching}
 \label{sec:svd}
 % ==============================================================================
-\subsection{Low-Rank Basis and Error Bounds}
-Cross-correlation is linear in the template. We flatten each of the $N = 6{,}572$ frames into a column vector of length $hw = 3{,}072$, stack them into a matrix $A \in \mathbb{R}^{3072 \times 6572}$, and compute its SVD $A = U \Sigma V^\top$~\cite{golub2013,trefethen1997,munir_algeo}. Keeping the top $k$ left singular vectors $u_1, \dots, u_k$ gives $k$ basis images $B_1, \dots, B_k$ of size $h \times w$. By the Eckart--Young theorem~\cite{eckart1936}, $A_k = U_k \Sigma_k V_k^\top$ is the closest rank-$k$ matrix to $A$ in Frobenius norm, with squared error $\sum_{i > k} \sigma_i^2$.
+\subsection{Why Frames Compress}
+Most \textit{Bad Apple!!} frames are one or two large white or black blobs on a plain background, so they are strongly related to each other. Flatten each of the $N = 6{,}572$ frames into a column of length $hw = 3{,}072$ and stack them into $A \in \mathbb{R}^{3072 \times 6572}$. By \eqref{eq:svd_sum}, $A$ is a sum of patterns. Fig.~\ref{fig:basis} shows what these patterns look like: the first basis image $u_1$ resembles an average frame, and later ones add finer structure. Fig.~\ref{fig:recon} shows one frame rebuilt from only its first $k$ patterns, and the spectrum in Fig.~\ref{fig:basis} shows that the first 20 and 40 singular values already hold 80.6\% and 86.1\% of the total energy.
 
-On each map tile, we precompute the $k$ basis correlation maps $M_j = \mathrm{corr}(S, B_j)$ once via FFT. Frame $i$ has weights $c_i = U_k^\top f_i \in \mathbb{R}^k$, and its approximate correlation map is the weighted sum
+\begin{figure*}[t]
+\centering
+\begin{minipage}[c]{0.49\textwidth}\centering
+\figfile{fig_basis.pdf}{0.97\linewidth}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.49\textwidth}\centering
+\figfile{fig_spectrum.pdf}{0.97\linewidth}
+\end{minipage}
+\caption{Left: the first eight left singular vectors $u_i$ of the frame matrix, reshaped to $48\times 64$. Right: singular values and cumulative energy; $k = 20$ and $k = 40$ are marked.}
+\label{fig:basis}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\figfile{fig_recon.pdf}{0.97\textwidth}
+\caption{One frame rebuilt from its first $k$ SVD patterns. The position and size of the blob appear within a few patterns; by $k = 40$ the silhouette is clear but still soft (37\% relative error). That is enough for candidate search, because exact rescoring repairs the approximation.}
+\label{fig:recon}
+\end{figure*}
+
+\subsection{How the Matcher Works}
+Cross-correlation is linear in the template. Keeping the top $k$ left singular vectors $u_1,\dots,u_k$ gives $k$ basis images $B_1,\dots,B_k$ of size $h\times w$, and frame $i$ is approximately $\sum_j c_{ij}B_j$ with coefficients $c_i = U_k^\top f_i$. Correlating the map with each basis image once, $M_j = \mathrm{corr}(S, B_j)$, the approximate correlation map of any frame is just a weighted sum:
 \begin{equation}
 \tilde{C}_i(p) = \sum_{j=1}^{k} c_{ij}\, M_j(p).
 \label{eq:svd_combine}
 \end{equation}
-Across a batch of frames, \eqref{eq:svd_combine} is a single matrix multiplication $C_{\mathrm{approx}} = C_{\mathrm{coef}} M_{\mathrm{tile}}$ (a dense \texttt{SGEMM}). We divide the approximate map into $8\times 8$ blocks, keep the top $K = 50$ highest-scoring blocks per polarity so candidates are not all adjacent pixels, and rescore those $K$ candidates with exact dot products against $S$.
+For a batch of frames this is one dense matrix product (a single-precision matrix multiply, \texttt{SGEMM}), and Fig.~\ref{fig:svdflow} shows the whole pipeline. Because the result is approximate, the map is divided into $8\times 8$ blocks and only the best position in each block survives (non-maximum suppression, NMS, so candidates are not all neighbors of each other). The top $K = 50$ candidates per polarity are then rescored with exact dot products against $S$.
 
-Let $r_i = f_i - U_k c_i$ be the part of frame $i$ discarded by keeping only $k$ basis vectors. Since $\|s(p)\|_2 = \sqrt{hw}$, the standard dot-product bound ($|\langle a, b \rangle| \le \|a\|_2 \|b\|_2$) gives
-\begin{equation}
-\bigl|C_i(p) - \tilde{C}_i(p)\bigr| = \bigl|\langle s(p), r_i \rangle\bigr| \le \sqrt{hw}\,\|r_i\|_2.
-\label{eq:cs_bound}
-\end{equation}
-Even though this worst-case bound is loose in practice, it shows that the approximation error shrinks directly as the discarded singular values get smaller.
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize,>=Stealth,box/.style={draw,rounded corners=2pt,align=center,inner sep=3pt,fill=black!4},mat/.style={draw,fill=black!8}]
+  % (a) decomposition
+  \node at (0.1,2.05) {(a) frames $\approx$ few patterns};
+  \draw[mat] (0,0) rectangle (1.9,1.8) node[midway] {$A$};
+  \node at (0.95,-0.25) {$3072\times N$};
+  \node at (2.25,0.9) {$\approx$};
+  \draw[mat] (2.6,0) rectangle (3.1,1.8) node[midway] {$U_k$};
+  \node at (2.85,-0.25) {$3072\times k$};
+  \draw[mat] (3.3,1.3) rectangle (3.8,1.8) node[midway] {$\Sigma_k$};
+  \draw[mat] (4.0,1.3) rectangle (5.9,1.8) node[midway] {$V_k^{\!\top}$};
+  \node at (4.95,1.05) {$k\times N$};
+  % (b) pipeline
+  \node at (9.2,2.05) {(b) matching with the basis};
+  \node[box] (s) at (7.2,0.9) {map $S$};
+  \node[box] (mj) at (9.2,0.9) {$k$ FFT-correlation\\maps $M_1\dots M_k$};
+  \node[box] (g) at (11.4,0.9) {matrix multiply\\$C_{\mathrm{coef}} M$};
+  \node[box] (n) at (13.4,0.9) {$8{\times}8$ NMS,\\top $K=50$};
+  \node[box] (r) at (15.4,0.9) {exact\\rescoring};
+  \node[box] (c) at (11.4,-0.4) {coefficients $c_i = U_k^{\!\top} f_i$};
+  \draw[->] (s) -- (mj);
+  \draw[->] (mj) -- (g);
+  \draw[->] (g) -- (n);
+  \draw[->] (n) -- (r);
+  \draw[->] (c) -- (g);
+  \node at (16.9,0.9) {best};
+  \draw[->] (r) -- (16.45,0.9);
+\end{tikzpicture}}
+\caption{(a) The SVD factors the $3072\times N$ frame matrix into a few tall patterns. (b) The map is correlated with only $k$ patterns, and a matrix multiply with each frame's coefficients rebuilds all $N$ correlation maps. NMS and exact rescoring then repair the approximation.}
+\label{fig:svdflow}
+\end{figure*}
+
+\textbf{Error.} Let $r_i = f_i - U_k c_i$ be the part of frame $i$ the basis misses. Since each map window $s(p)$ has $\|s(p)\|_2 = \sqrt{hw}$, the dot-product bound gives $|C_i(p) - \tilde C_i(p)| \le \sqrt{hw}\,\|r_i\|_2$. This worst case is loose, but it ties the error to the spectrum: summed over all frames, $\sum_i \|r_i\|_2^2 = \sum_{j>k}\sigma_j^2$.
 
 \subsection{Randomized SVD}
-Computing all 3,072 singular vectors of $A$ is wasteful when we only need the top $k \le 80$. Instead, we use randomized SVD~\cite{halko2011}: multiply $A$ by a small random Gaussian matrix, refine the subspace with $q = 5$ power iterations stabilized by QR decomposition~\cite{munir_algeo} (oversampling $p = 40$), and run a small SVD on the projected matrix. On the full 6,572-frame matrix ($k = 40$), this takes 0.65~s versus 149.2~s for a full SVD, with a maximum relative singular-value error of $1.47\times 10^{-5}$.
+Computing all singular vectors of $A$ is wasteful when only the top $k \le 60$ are needed. Randomized SVD~\cite{halko2011} finds them by probing $A$ with random vectors: multiply $A$ by a small random Gaussian matrix, refine the captured subspace with $q = 5$ power iterations stabilized by QR decomposition (oversampling $\ell = 40$ extra directions), and run a small exact SVD on the projected matrix. In the Rust implementation (\texttt{faer}), the top-40 basis of all 6,572 frames takes 0.24--0.34~s on 12 threads (0.58~s on 1 thread), versus 6.0--6.7~s (11.0~s on 1 thread) for \texttt{faer}'s full thin SVD of the same matrix, a $19$--$25\times$ saving. The largest relative error among the top 40 singular values, measured against the full \texttt{float32} SVD, is $2.2\times 10^{-5}$.
 
-\subsection{Operation-Count Break-Even Analysis}
-Over $P$ map positions, exact FFT correlation with cached template FFTs costs one inverse real 2D FFT per frame, or $\mathrm{Flops}_{\mathrm{FFT}} \approx 2.5\, P \log_2 P$ real operations (Section~\ref{sec:theory}). SVD compression shares the $k$ basis FFTs across all $N$ frames and pays $k$ multiplies and $k$ adds per position in \eqref{eq:svd_combine}, giving $\mathrm{Flops}_{\mathrm{SVD}} \approx 2kP$ operations per frame. Setting $2kP = 2.5\, P \log_2 P$ gives the theoretical break-even rank
+\subsection{When Does Compression Pay Off?}
+Per frame, exact FFT costs one inverse real FFT over the map, about $2.5\,P\log_2 P$ real operations. SVD compression shares the $k$ basis FFTs across all frames, so each frame pays only $k$ multiplies and $k$ adds per position in \eqref{eq:svd_combine}, or $2kP$ operations. Setting the two equal gives the break-even rank
 \begin{equation}
-k^*_{\mathrm{flop}} = \frac{2.5}{2}\log_2 P = 1.25 \log_2 P,
+k^*_{\mathrm{flop}} = 1.25\log_2 P,
 \label{eq:breakeven}
 \end{equation}
-which equals $22.5, 25.0, 27.5,$ and $30.0$ for $P = 512^2, 1024^2, 2048^2,$ and $4096^2$.
+which is $27.5$ for $P = 2048^2$ if one FFT covered the whole map. The tiled code produces only $(T-h+1)(T-w+1) \approx 0.80\,T^2$ valid offsets per tile transform, so FFT is about $1.26\times$ more expensive per position and $k^*_{\mathrm{flop}} \approx 1.25 \cdot \log_2(T^2) \cdot 1.26 \approx 28$ regardless of map size (assuming cached template spectra).
 
-In real wall-clock time, however, not all floating-point operations run at the same speed. If matrix multiplication runs at $R_{\mathrm{GEMM}}$ flops/s and 2D FFT runs at $R_{\mathrm{FFT}}$ flops/s, the actual break-even becomes
+Operations are not all equally fast, though. If matrix multiplication runs at $R_{\mathrm{GEMM}}$ and 2D FFT at $R_{\mathrm{FFT}}$ flops per second, the real break-even rank is about
 \begin{equation}
-k^*_{\mathrm{hw}} \approx 1.25 \log_2 P \cdot \frac{R_{\mathrm{GEMM}}}{R_{\mathrm{FFT}}}.
+k^*_{\mathrm{hw}} \approx k^*_{\mathrm{flop}}\cdot \frac{R_{\mathrm{GEMM}}}{R_{\mathrm{FFT}}}.
 \label{eq:breakeven_hw}
 \end{equation}
-Because matrix multiplication reuses data inside fast CPU cache while a 2D FFT jumps across rows and columns in RAM, $R_{\mathrm{GEMM}} / R_{\mathrm{FFT}}$ is routinely $10\times$ or higher. As Section~\ref{sec:results} shows, this hardware gap dominates the real crossover.
+Matrix multiplication reuses each loaded number many times inside fast cache, while an FFT has little reuse and strides across memory, the usual compute-bound versus memory-bound distinction of the roofline model~\cite{williams2009}. Memory traffic was not profiled, so this is a plausible explanation rather than a proven one. Section~\ref{sec:results} measures the ratio.
 
 % ==============================================================================
-\section{Rotation Handling}
+\section{Rotation and Rendering}
 \label{sec:rotation}
 % ==============================================================================
-\subsection{Masked Angle Sweeps}
-The 8 orientations of a rectangle (\texttt{sym8}: four $90^\circ$ rotations, each with or without a horizontal mirror) require no pixel resampling. To search arbitrary angles across $360^\circ$, we rotate each frame by $\theta \in [0^\circ, 90^\circ)$ in discrete steps (bilinear interpolation, thresholded at 0 inside the rotated rectangle, $w = 0$ outside) and apply the 8 orientations on top. Steps of $90^\circ, 45^\circ, 15^\circ,$ and $5^\circ$ give $8, 16, 48,$ and $144$ distinct orientations with no duplicates. Because every rotated frame fits inside an $80\times 80$ box, all orientations reuse the same precomputed source tile FFTs.
+\textbf{Masked angle sweeps.} The 8 orientations of a rectangle (\texttt{sym8}: four $90^\circ$ rotations, each with or without a mirror) need no resampling. For arbitrary angles, each frame is rotated by $\theta \in [0^\circ, 90^\circ)$ in fixed steps (bilinear interpolation, thresholded; weight $w = 0$ outside the rotated rectangle), and the 8 orientations are applied on top. Steps of $90^\circ$, $15^\circ$, and $5^\circ$ give $8$, $48$, and $144$ orientations. Every rotated frame fits in an $80\times 80$ box, so all orientations reuse the same precomputed map spectra.
 
-\subsection{Circular Harmonics: A Negative Result}
-Circular harmonics~\cite{hsu1982,freeman1991,perona1995} offer an alternative to testing discrete angles one by one: center the masked frame in an $80\times 80$ grid, generate $L = 256$ rotated copies at angles $\alpha_\ell = 2\pi\ell/L$, and take a 1D DFT across the angle axis:
-\begin{equation}
-\phi_n = \frac{1}{L}\sum_{\ell=0}^{L-1} \mathrm{rot}(t, \alpha_\ell)\, e^{+i n \alpha_\ell}.
-\end{equation}
-Correlating $S$ with $\phi_0, \dots, \phi_N$ ($2N+1$ real FFTs per mirror state, or $4N+2$ with mirror) lets us reconstruct the correlation at any angle $\alpha$ as
-\begin{equation}
-C_N(p, \alpha) = C_0(p) + 2\operatorname{Re}\sum_{n=1}^{N} e^{-i n \alpha} C_n(p),
-\end{equation}
-with an upper bound $|C_N(p, \alpha)| \le U(p) = |C_0(p)| + 2\sum_{n=1}^{N} |C_n(p)|$. We prune $8\times 8$ block peaks whenever $U(p)$ falls below the current $K$-th best score, evaluate surviving peaks on a 360-point angle grid, refine within $\pm 1^\circ$, and rescore the top 50 candidates with exact rotated templates.
+\textbf{True-sample rendering.} Rotating a pre-generated biome \emph{image} by $\alpha$ with nearest-neighbor resampling would shift and duplicate cells and distort real biome shapes. Instead, for every output pixel $(u, v)$ the exact world coordinate is computed as $(x, z) = \mathrm{center} + \mathrm{scale}\cdot R(\alpha)(u, v)$, which is exactly the rotation of Fig.~\ref{fig:rotation} (multiply $u + iv$ by $e^{i\alpha}$), and \texttt{cubiomes} is queried at that coordinate at scale~1. This includes Minecraft's block-level border jitter, so the displayed terrain is real. On 12 threads this costs 1.32~ms/frame at $64\times 48$ and 25.6~ms/frame at $256\times 192$.
 
-We tested circular harmonics against three acceptance criteria: (1) 95\% median angular energy at $N \le 24$, (2) rescored median mismatch within $+0.10$~pp of the $5^\circ$ sweep, and (3) runtime $\le \tfrac{1}{3}$ of the $5^\circ$ sweep. The result is \textbf{NO-GO}:
-\begin{itemize}
-    \item \textbf{Slow energy decay:} across all 200 test frames, capturing 90\%/95\%/99\% of angular energy requires $N = 10 / 20 / 74$ harmonics for the median frame. Gate~1 passes, but sharp binary silhouette edges create a long high-frequency tail.
-    \item \textbf{Quality plateau:} exact-rescored median mismatch flattens at 6.73\%--6.75\% for $N \ge 12$, sitting $+0.25$~pp worse than the $5^\circ$ sweep median (6.50\%) and missing gate~2.
-    \item \textbf{Runtime:} even though pruning skips 96\%--99.7\% of blocks, computing $4N+2$ harmonic maps and scoring surviving blocks took 12.4~s/frame at $N=16$ ($3.6\times$ slower than the 3.4~s/frame $5^\circ$ sweep), missing gate~3.
-\end{itemize}
-We therefore use masked angle sweeps for rotation and record circular harmonics as a negative result.
+\textbf{Circular harmonics (negative result).} Circular harmonics~\cite{hsu1982,freeman1991,perona1995} would avoid testing angles one by one. Rotated copies of the frame are Fourier-transformed along the angle axis, and correlating the map with $4N+2$ harmonic templates reconstructs the correlation at \emph{any} angle. Three pre-registered gates decided whether this is worth it: (1) 95\% of angular energy within $N \le 24$ harmonics, (2) rescored median mismatch within $+0.10$~pp of the $5^\circ$ sweep, and (3) at most one third of the sweep's runtime. In the Python/C++ prototype, gate~1 passes (the median frame needs $N = 10/20/74$ harmonics for 90\%/95\%/99\% of the energy), but gates~2 and~3 fail: quality plateaus at 6.73\%--6.75\% for $N \ge 12$, $+0.25$~pp worse than the prototype's $5^\circ$ sweep (6.50\%; the Rust core later measured 6.71\% on its own sweep), and $N = 16$ takes 12.4~s/frame, $3.6\times$ slower than the sweep's 3.4~s/frame. Sharp binary edges have a long high-frequency tail in the angle direction, so many harmonics are needed. Because the plateau persists as $N$ grows, the remaining loss comes from candidate selection, not from truncating the series. Masked sweeps are therefore used. The harmonic code was not ported to Rust, so the slowdown factor could change in a faster implementation, but the quality plateau does not depend on speed.
 
 % ==============================================================================
-\section{Implementation}
-\label{sec:impl}
-% ==============================================================================
-\subsection{Core Matcher and Verification}
-TODO: Describe the Rust core (\texttt{realfft}/\texttt{rustfft}, \texttt{faer}, \texttt{rayon}) once finalized, and note which benchmarks in Section~\ref{sec:results} come from Rust versus the C++/Python prototype (\texttt{Eigen3} + OpenMP \texttt{fastkern.so} and PocketFFT).
-
-To check that our FFT rounding is exact, we also built a bit-packed \texttt{uint64} popcount brute-force matcher. Each map row is packed into 64-bit integers ($1 = +1$, $0 = -1$), and each 64-pixel-wide frame row fits in one \texttt{uint64}. At column $c$, we shift out the 64-bit window and count mismatches using the CPU's population-count instruction (\texttt{popcount} on \texttt{win \^{} frame[r]}) summed over 48 rows, parallelized across rows. Every FFT and SVD test checks exact integer agreement with this baseline.
-
-\subsection{True-Sample Rendering by Rotating Coordinates}
-When rendering a matched region at an arbitrary angle $\alpha$, rotating a pre-generated biome image with nearest-neighbor resampling shifts and duplicates cells, distorting real biome shapes. Instead, for every output pixel $(u, v)$ we compute its exact world coordinate $(x, z) = \mathrm{center} + \mathrm{scale}\cdot R(\alpha)(u, v)$ and query \texttt{cubiomes} \texttt{getBiomeAt} at scale~1 (which includes Minecraft's built-in block-level biome border jitter). The final mismatch reported on rendered frames is computed on this truly sampled patch so the printed number matches the displayed terrain.
-
-% ==============================================================================
-\section{Experimental Results}
+\section{Experiments and Results}
 \label{sec:results}
 % ==============================================================================
-All experiments run on an Intel Core i7-1355U (2 performance cores + 8 efficiency cores, 12 threads, AVX2+FMA, Arch Linux). To keep every comparison consistent, we freeze a 200-frame evaluation set sampled evenly from the 6,390 non-trivial frames of \textit{Bad Apple!!} (skipping 114 all-black and 68 all-white frames). All biome maps use \texttt{seed = 1}, Minecraft 1.21 Winter Drop (\texttt{MC\_NEWEST}), and sea-level height \texttt{y = 15} (in 1:4 vertical units) at every horizontal scale.
+\subsection{Setup}
+The matcher is written in Rust with native CPU instructions (AVX2, FMA, \texttt{POPCNT}), \texttt{realfft}/\texttt{rustfft} for 2D real FFTs, \texttt{faer} for matrix products, QR, and SVD, and \texttt{rayon} for parallelism. Ten automated tests check FFT round trips, exact agreement between naive correlation, rounded FFT, and popcount, rotation identities, SVD orthonormality, and full-rank SVD against exact FFT. All baseline, timing, crossover, and rotation results come from this Rust core; circular harmonics and the null model come from an earlier Python/C++ prototype (\texttt{Eigen3} and PocketFFT).
 
-\subsection{Canonical Baseline and Scale Study}
-On the canonical setting (\texttt{1:4}, $2048^2$ cells, \texttt{ocean} split, unweighted exact FFT, \texttt{sym8 + flip}), median mismatch is \textbf{8.68\%} (p90: 16.67\%, mean: 9.07\%); without rotations (\texttt{r0 + flip}), median mismatch is 9.77\%. For comparison, a plain all-one-color window scores 24.6\% median mismatch on \textit{Bad Apple!!}.
+All runs use an Intel Core i7-1355U (2 performance and 8 efficiency cores, 12 threads). A frozen evaluation set of 200 frames is sampled evenly from the 6,390 non-trivial frames (114 all-black and 68 all-white frames skipped). Maps use \texttt{seed = 1}, Minecraft 1.21 Winter Drop, and sea level (\texttt{y = 15} in 1:4 vertical units). Frames are downscaled to $64\times 48$ with area averaging and thresholded at gray level 128. In the \texttt{ocean} split, every ocean biome (ocean, deep, frozen, cold, lukewarm, and warm variants) is $-1$ and all other biomes, including rivers, are $+1$. Scale and split choices were made on the same 200 frames used for reporting, with no held-out set, so rankings rather than absolute percentages are the finding.
 
-Table~\ref{tab:scales} compares scales \texttt{1:4}, \texttt{1:16}, and \texttt{1:64} in two ways. At equal cell count ($2048^2$ cells each), \texttt{1:16} gives the lowest mismatch (8.15\% median) because its biome sizes match the scale of $64\times 48$ silhouettes. At equal physical area ($16{,}384^2$ blocks), \texttt{1:4} wins (7.47\% median) because a $4096^2$ grid has $16\times$ more candidate positions than $1024^2$ and $256\times$ more than $256^2$.
+\subsection{Baseline and Scale}
+On the canonical setting (\texttt{1:4}, $2048^2$ cells, \texttt{ocean} split, exact FFT, \texttt{sym8 + flip}), the median mismatch is \textbf{8.68\%} (p90 16.67\%, mean 9.07\%); without rotations, 9.77\%. A plain all-one-color window scores 25.5\% median on this set. Across map scales, at equal cell count ($2048^2$) \texttt{1:16} is best (8.15\% median), likely because its biome sizes match the size of $64\times 48$ silhouettes, versus 10.71\% at \texttt{1:64}. At equal physical area ($16{,}384^2$ blocks), \texttt{1:4} wins (7.47\% on a $4096^2$ grid, versus 9.42\% at \texttt{1:16} and 14.70\% at \texttt{1:64}) because the finer grid offers $16\times$ to $256\times$ more candidate positions.
 
-\begin{table}[t]
-\centering
-\footnotesize
-\setlength{\tabcolsep}{2.5pt}
-\caption{Scale Comparison on Frozen 200-Frame Set (\texttt{ocean}, \texttt{y = 15}, Exact FFT)}
-\label{tab:scales}
-\begin{tabular}{llrr}
-\toprule
-Regime & Scale (Grid) & \texttt{r0+flip} Med (p90) & \texttt{sym8+flip} Med (p90) \\
-\midrule
-Same cells & 1:4 ($2048^2$) & 9.77\% (18.33\%) & 8.68\% (16.67\%) \\
-($2048^2$) & \textbf{1:16 ($2048^2$)} & \textbf{9.15\%} (16.83\%) & \textbf{8.15\%} (15.83\%) \\
-           & 1:64 ($2048^2$) & 12.08\% (18.66\%) & 10.71\% (17.35\%) \\
-\midrule
-Same area  & \textbf{1:4 ($4096^2$)} & \textbf{8.46\%} (16.58\%) & \textbf{7.47\%} (15.34\%) \\
-($16\text{k}^2$ blk) & 1:16 ($1024^2$) & 11.64\% (19.11\%) & 9.42\% (17.00\%) \\
-           & 1:64 ($256^2$) & 18.41\% (24.00\%) & 14.70\% (20.85\%) \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\subsection{Timing Comparison and Break-Even Analysis}
-Table~\ref{tab:timing} compares exact popcount, tiled exact FFT ($T=512$), and SVD-compressed matching ($k=20, 40$) measured in the same session on $2048^2$ (\texttt{r0}, no flip). On 12 threads, SVD at $k = 20$ runs in 2.13~ms/frame ($6.0\times$ faster than tiled FFT and $12.8\times$ faster than bit-packed popcount), and $k = 40$ runs in 2.63~ms/frame ($4.8\times$ faster than tiled FFT) with $+0.00$~pp median mismatch penalty ($+0.10$~pp at $k=20$).
+\subsection{Speed: Popcount, FFT, and SVD}
+Table~\ref{tab:timing} compares the three matchers on a $2048^2$ map (full 6,572-frame basis, no rotation, medians of 5 repeats). On 12 threads, SVD with $k = 20$ takes 1.73~ms/frame, $4.2\times$ faster than tiled FFT and $28\times$ faster than popcount, for a $+0.11$~pp loss in median mismatch. With $k = 40$ the loss falls to $+0.03$~pp at 2.76~ms.
 
 \begin{table}[t]
 \centering
 \footnotesize
 \setlength{\tabcolsep}{3.5pt}
-\caption{Same-Session Timing on $2048^2$ Map (\texttt{1:4}, \texttt{r0}, No Flip)}
+\caption{Rust Timing on $2048^2$ Map ($N=40$ Frames, No Rotation, Median of 5 Repeats). Times in ms/frame; speedup vs.\ popcount at 12T}
 \label{tab:timing}
-\begin{tabular}{lrrr}
+\begin{tabular}{lrrrr}
 \toprule
-Method & 1T (ms/f) & 12T (ms/f) & Speedup (12T) \\
+Method & 1T & 12T & Speedup & $\Delta$med. \\
 \midrule
-Bit-packed popcount (exact) & 137.21 & 27.36 & $1.0\times$ \\
-Tiled exact FFT ($T=512$) & 29.64 & 12.71 & $2.2\times$ \\
-SVD ($k=20$) + top-50 rescore & \textbf{8.26} & \textbf{2.13} & $\mathbf{12.8\times}$ \\
-SVD ($k=40$) + top-50 rescore & 11.39 & 2.63 & $10.4\times$ \\
+Popcount (exact) & 105.84 & 48.94 & $1.0\times$ & 0.00~pp \\
+Tiled FFT ($T=512$) & 16.03 & 7.20 & $6.8\times$ & 0.00~pp \\
+SVD $k=20$ + rescore & 8.29 & \textbf{1.73} & $\mathbf{28.3\times}$ & $+0.11$~pp \\
+SVD $k=40$ + rescore & 10.39 & 2.76 & $17.7\times$ & $+0.03$~pp \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Across map sizes $P \in \{512^2, 1024^2, 2048^2, 4096^2\}$, our break-even measurements explain why $k = 40$ beats FFT even though $40 > k^*_{\mathrm{flop}} = 27.5$: cache-blocked \texttt{Eigen3} matrix multiplication sustains 62--86~GFLOPS on 1 thread and 193--208~GFLOPS on 12 threads, while 2D \texttt{irfft2} sustains only 4--20~GFLOPS. The throughput ratio $R_{\mathrm{GEMM}}/R_{\mathrm{FFT}}$ pushes the measured crossover into the hundreds (against tiled FFT) to thousands (against untiled FFT). TODO: insert break-even figure (\texttt{taskA\_breakeven\_12T.png} or Rust equivalent).
+\begin{figure}[t]
+\centering
+\figfile{fig_crossover.pdf}{\columnwidth}
+\caption{Per-frame time versus rank $k$ on a $2048^2$ map (12 threads). The flop model predicts SVD should stop winning near $k \approx 28$; the measured crossover with tiled FFT is $k \approx 174$.}
+\label{fig:crossover}
+\end{figure}
 
-\subsection{Rotation Gains and Null Model}
-On the 40-frame evenly spaced subset of the frozen test set ($2048^2$, \texttt{1:4}, \texttt{ocean}), refining rotation from \texttt{sym8} ($90^\circ$ step, 8 orientations) to $15^\circ$ (48 orientations) and $5^\circ$ (144 orientations) lowers median mismatch from 8.63\% to 7.01\% (1,177~ms/frame, 12T) and 6.50\% (3,411~ms/frame). Most of the improvement is already captured at $15^\circ$.
+\textbf{Measured crossover.} Fig.~\ref{fig:crossover} pushes the rank far past the usual range (12 threads, 100 frames, tiled FFT 6.80~ms/frame). SVD totals 2.41~ms at $k = 60$, 4.41~ms at $k = 120$, 5.97~ms at $k = 160$, and 7.12~ms at $k = 180$, so it meets FFT at $k \approx 174$, about $6\times$ the flop-count value (the combine step alone crosses a little later). The matrix multiply sustains over 200~GFLOPS throughout, while the 2D \texttt{irfft2}, counted as $2.5P\log_2 P$ operations over its measured time, reaches about 13~GFLOPS on 1 thread and 17--35~GFLOPS on 12 threads. The ratio $R_{\mathrm{GEMM}}/R_{\mathrm{FFT}}$ in \eqref{eq:breakeven_hw} is therefore roughly $5$--$9\times$. NMS and rescoring add a roughly fixed 0.8--1.0~ms per frame, which explains why the real crossover sits below the combine-only estimate. On a $4096^2$ map the ranking is the same: $k = 60$ takes 13.06~ms against 28.50~ms for tiled FFT.
 
-To check whether Minecraft biome maps are any easier to match than random maps of the same blob size, we ran 5 trials each of two synthetic null models on the frozen 200-frame set ($2048^2$, \texttt{sym8 + flip}, land fraction 0.683): random-phase spectrum-matched noise and Gaussian-blurred white noise ($\sigma = 40$ cells). Real Minecraft (8.71\% median under SVD $k=40$) beats spectrum-matched noise by $+1.27$~pp on average across frames (95\% confidence interval $[+1.11, +1.43]$; real wins 87.5\% of frames; trial medians 10.12\%--10.68\%) and beats blurred white noise by $+1.19$~pp (95\% CI $[+1.00, +1.38]$; real wins 80.5\%; trial medians 9.41\%--10.71\%).
+Two caveats apply. First, the advantage is smaller on one thread: SVD is $1.5$--$1.9\times$ faster than tiled FFT at 1T versus $2.6$--$4.2\times$ at 12T, because the FFT scales poorly across cores ($2.2\times$) while the SVD path scales better ($3.8$--$4.8\times$). At 1T, NMS (about 6.1~ms/frame) and rescoring take 59--73\% of the runtime. Second, the crossover depends on this FFT code (\texttt{rustfft}/\texttt{realfft}, row--column); a more tuned library such as FFTW could narrow the gap.
 
-TODO: add visual frame examples figure (original frame, binary match, and true-sampled biome-color crop).
+\subsection{Rotation, Null Model, and Visual Results}
+On a 40-frame evenly spaced subset ($2048^2$, \texttt{1:4}, \texttt{ocean}), finer rotation steps lower the median mismatch from 8.63\% (\texttt{sym8}, 63~ms/frame) to 6.91\% ($15^\circ$, 401~ms) and 6.71\% ($5^\circ$, 1,276~ms). About 90\% of the $5^\circ$ gain is already captured at $15^\circ$ at $3.2\times$ lower cost.
 
+Are real biome maps easier to match than random maps of the same blob size? In the prototype, 5 paired trials on the 200-frame set showed real Minecraft (8.71\% median) beating random-phase spectrum-matched noise by $+1.27$~pp (95\% CI $[+1.11,+1.43]$, real wins on 87.5\% of frames) and blurred white noise by $+1.19$~pp (CI $[+1.00,+1.38]$, 80.5\%). Real maps are somewhat easier, but not dramatically.
+
+Fig.~\ref{fig:visual} shows six matched frames chosen at fixed percentiles, rendered by true coordinate rotation. True-sampled mismatches range from 1.9\% (10th percentile) to 20.5\% (worst), and agree with the \texttt{1:4} sweep scores within about 1 percentage point. Silhouettes are clearly recognizable up to roughly 11\%, become blobby near 14\%, and are only loosely suggested at 20\%.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{visual_matches.png}
+\caption{Six matched frames at the 10th, 30th, 50th, 70th, and 90th percentiles of $5^\circ$-sweep mismatch, plus the worst frame, from the 40-frame subset on the \texttt{1:4} $2048^2$ ocean map. Top: target binary frames. Middle: binary ocean-versus-land patches re-sampled at scale~1, with true-sampled mismatch. Bottom: full-color vanilla biomes ($256\times 192$) labeled with world coordinates $(x, z)$ and rotation angle.}
+\label{fig:visual}
+\end{figure*}
+
+\subsection{Full-Length Video}
+All 6,572 frames ($2048^2$, \texttt{1:4}, \texttt{sym8 + flip}, SVD $k = 20$) are matched in 191.0~s with median mismatch 8.82\% and p90 16.41\%. A frame and its color inverse match equally well, so choosing the better polarity independently per frame makes the video flash between black-on-white and white-on-black 1,004 times. A Viterbi pass (dynamic programming over the sequence of polarity choices) minimizes total mismatch plus a penalty of $\lambda = 2.0$~pp per flip. This cuts flips from 1,004 to 137 at a cost of only $+0.07$~pp (median 8.89\%). True-sample rendering at $192\times 144$ per panel and H.264 encoding take 136.1~s, so the final 8.7~MB video takes 5 min 27 s end to end on the laptop.
+
+\FloatBarrier
 % ==============================================================================
-\section{Conclusion and Future Work}
+\section{Conclusion and Limitations}
 \label{sec:conclusion}
 % ==============================================================================
-This paper treated searching unmodified vanilla Minecraft biome maps for \textit{Bad Apple!!} frames as $\pm 1$ binary template matching and compared exact popcount, tiled 2D FFT correlation, and SVD-compressed template matching. On the frozen 200-frame test set, vanilla biome maps reach 8.68\% median mismatch at $2048^2$ (\texttt{1:4}) and 7.47\% at $4096^2$, dropping to 6.50\% with $5^\circ$ masked rotations. Randomized SVD computes the top-40 basis of all 6,572 frames in 0.65~s, and SVD-compressed matching runs 5--6$\times$ faster than tiled FFT on 12 threads with almost no mismatch loss because matrix multiplication uses CPU hardware far more efficiently than 2D FFTs. Circular harmonics did not pass our feasibility gates because sharp binary silhouettes need too many harmonics.
+This paper treated the search for \textit{Bad Apple!!} frames in an unmodified Minecraft biome map as $\pm 1$ template matching, where counting mismatches is a dot product, the FFT scores every position at once, and the SVD compresses the 6,572 frames into a small basis. Vanilla maps reach 8.68\% median mismatch at $2048^2$ and 7.47\% at $4096^2$, and $5^\circ$ rotation search lowers the median from 8.63\% to 6.71\% on a 40-frame subset. SVD matching runs 2.6--4.2$\times$ faster than tiled FFT and 18--28$\times$ faster than popcount on 12 threads, with almost no mismatch loss, and the real crossover rank ($k \approx 174$) is about $6\times$ the flop-count prediction, because matrix multiplication runs much closer to peak hardware speed than a 2D FFT. The full video is matched in 191~s.
 
-Several extensions are left for future work: nearest-neighbor tree search over projected window embeddings for multi-seed million-block searches, per-frame selection across multiple biome splits, Viterbi or camera-path smoothing to remove polarity flicker and map jumps in full-length videos, and rotated-basis SVD.
+\textbf{Limitations.} Results use one seed and one machine; scale and split were tuned on the same 200 frames used for reporting; SVD matching is approximate (it relies on exact rescoring of top candidates); the hardware explanation was inferred, not profiled; the crossover depends on this FFT library; and circular harmonics were tested only in the slower prototype. Future work includes nearest-neighbor search over projected window embeddings for multi-seed searches, per-frame selection among several biome splits, camera-path smoothing between consecutive frames, and rotated-basis SVD.
 
 % ==============================================================================
 \section*{Appendix}
 % ==============================================================================
-The Rust implementation and experiment scripts used in this paper are available at \texttt{TODO: GitHub repository URL} (commit \texttt{TODO: short/full hash}).
+The Rust implementation and experiment scripts used in this paper are available at \texttt{TODO: GitHub repository URL} (commit \texttt{TODO: short hash}, full hash \texttt{TODO: full hash}).
 
 % ==============================================================================
 % References
