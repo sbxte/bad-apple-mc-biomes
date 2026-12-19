@@ -158,6 +158,156 @@ def viterbi_polarity(matches, switch_penalty: float):
     return path
 
 
+def render_split_mosaic(args):
+    from PIL import Image, ImageDraw, ImageFont
+
+    with open(args.split_matches) as f:
+        matches = json.load(f)
+    if args.max_frames is not None:
+        matches = matches[: args.max_frames]
+
+    frames_u8 = np.load(FRAMES_NPY)
+    n = len(matches)
+    split_r, split_c = int(matches[0]["split"][0]), int(matches[0]["split"][1])
+    n_tiles = split_r * split_c
+    th, tw = 48 // split_r, 64 // split_c
+
+    # Frame-level 2-state polarity Viterbi over mean tile mismatch
+    frame_pol_entries = []
+    for m in matches:
+        pos_mean = sum(float(t["pos"]["mism_pct"]) for t in m["tiles"]) / n_tiles
+        neg_mean = sum(float(t["neg"]["mism_pct"]) for t in m["tiles"]) / n_tiles
+        frame_pol_entries.append({"pos": {"mism_pct": pos_mean}, "neg": {"mism_pct": neg_mean}})
+    pol_path = viterbi_polarity(frame_pol_entries, args.pol_penalty)
+
+    pw = 64 * args.panel_scale
+    ph = 48 * args.panel_scale
+    assert ph % split_r == 0 and pw % split_c == 0, f"panel {pw}x{ph} not divisible by {split_r}x{split_c}"
+    tile_ph = ph // split_r
+    tile_pw = pw // split_c
+    bar_h = 24
+    vid_w = pw * 3
+    vid_h = ph + bar_h
+    half_map = args.map_size / 2.0
+    sample_scale = 4.0 / args.panel_scale
+
+    render_proc = subprocess.Popen(
+        [str(RENDER_BIN), "batch", "NEWEST", "1", str(tile_pw), str(tile_ph)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    ffmpeg_proc = subprocess.Popen(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "warning",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-s",
+            f"{vid_w}x{vid_h}",
+            "-r",
+            str(args.fps),
+            "-i",
+            "-",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            args.out,
+        ],
+        stdin=subprocess.PIPE,
+    )
+
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/TTF/DejaVuSansMono.ttf", 12)
+    except Exception:
+        font = ImageFont.load_default()
+
+    tile_bytes = tile_pw * tile_ph
+    canvas = np.zeros((vid_h, vid_w, 3), dtype=np.uint8)
+    t0 = time.time()
+
+    for i in range(n):
+        m = matches[i]
+        fr_idx = int(m.get("frame", i))
+        pol = 1 if pol_path[i] == 0 else -1
+        key = "pos" if pol == 1 else "neg"
+        mism_mean = sum(float(t[key]["mism_pct"]) for t in m["tiles"]) / n_tiles
+
+        # Panel 1: Original 64x48 upscaled nearest
+        orig_bin = np.where(frames_u8[fr_idx] >= 128, 255, 0).astype(np.uint8)
+        orig_up = np.repeat(np.repeat(orig_bin, args.panel_scale, axis=0), args.panel_scale, axis=1)
+        canvas[:ph, :pw, :] = orig_up[:, :, None]
+
+        # Panels 2 & 3: Compose mosaic tile-by-tile
+        for t in m["tiles"]:
+            r, c = int(t["r"]), int(t["c"])
+            choice = t[key]
+            ang, mir, swapped = SYM_MAP[choice["sym"]]
+            hr, wr = (tw, th) if swapped else (th, tw)
+            cx = (choice["x"] + (wr - 1) / 2.0 - half_map) * 4.0
+            cz = (choice["y"] + (hr - 1) / 2.0 - half_map) * 4.0
+            q = f"{cx:.2f} {cz:.2f} {ang:.1f} {sample_scale:.6f} {mir}\n"
+            render_proc.stdin.write(q.encode("ascii"))
+            render_proc.stdin.flush()
+
+            raw = render_proc.stdout.read(tile_bytes)
+            if len(raw) != tile_bytes:
+                raise RuntimeError(f"Short read from cubiomes_render at frame {i} tile ({r},{c})")
+            ids = np.frombuffer(raw, dtype=np.uint8).reshape((tile_ph, tile_pw))
+
+            y0, x0 = r * tile_ph, c * tile_pw
+            land = ~IS_OCEAN_LUT[ids]
+            if pol < 0:
+                land = ~land
+            bin_u8 = np.where(land, 255, 0).astype(np.uint8)
+            canvas[y0 : y0 + tile_ph, pw + x0 : pw + x0 + tile_pw, :] = bin_u8[:, :, None]
+            canvas[y0 : y0 + tile_ph, 2 * pw + x0 : 2 * pw + x0 + tile_pw, :] = BIOME_LUT[ids]
+
+        if args.grid:
+            for r in range(1, split_r):
+                y_line = r * tile_ph
+                canvas[y_line, pw : 3 * pw, :] = (160, 160, 160)
+            for c in range(1, split_c):
+                x_line = c * tile_pw
+                canvas[:ph, pw + x_line, :] = (160, 160, 160)
+                canvas[:ph, 2 * pw + x_line, :] = (160, 160, 160)
+
+        bar = Image.new("RGB", (vid_w, bar_h), (20, 20, 24))
+        draw = ImageDraw.Draw(bar)
+        pol_s = "+1" if pol > 0 else "-1"
+        label = (
+            f"mosaic {split_r}x{split_c} | frame {fr_idx:04d} | "
+            f"mismatch {mism_mean:4.1f}% | pol={pol_s} | Seed 1 (1.21 WD)"
+        )
+        draw.text((8, 5), label, fill=(230, 230, 235), font=font)
+        canvas[ph:, :, :] = np.asarray(bar)
+
+        ffmpeg_proc.stdin.write(canvas.tobytes())
+
+        if (i + 1) % 1000 == 0 or i + 1 == n:
+            dt = time.time() - t0
+            fps_cur = (i + 1) / max(dt, 1e-6)
+            print(f"  Rendered {i + 1:4d}/{n} mosaic frames ({dt:.1f} s, {fps_cur:.1f} fps)", flush=True)
+
+    render_proc.stdin.close()
+    render_proc.wait()
+    ffmpeg_proc.stdin.close()
+    ffmpeg_proc.wait()
+
+    if render_proc.returncode != 0 or ffmpeg_proc.returncode != 0:
+        sys.exit(1)
+
+    print(f"Done! Saved {args.out} in {time.time() - t0:.1f} s")
+
+
 def main():
     from PIL import Image, ImageDraw, ImageFont
 
@@ -165,12 +315,19 @@ def main():
     group = ap.add_mutually_exclusive_group(required=True)
     group.add_argument("--matches", help="Input JSON from badapple-mc match-video or sweep-video")
     group.add_argument("--path", help="Pre-smoothed path JSON from scripts/smooth_matches.py")
+    group.add_argument("--split-matches", help="Input mosaic JSON from badapple-mc match-video --split R C")
     ap.add_argument("--out", required=True, help="Output MP4 path")
+    ap.add_argument("--grid", action="store_true", help="Draw 1px grid lines between mosaic tiles")
+    ap.add_argument("--max-frames", type=int, default=None, help="Optional cap on rendered frames")
     ap.add_argument("--map-size", type=int, default=2048, help="Map width/height in 1:4 cells")
     ap.add_argument("--panel-scale", type=int, default=3, help="Integer upscale of 64x48 (3 -> 192x144)")
-    ap.add_argument("--pol-penalty", type=float, default=2.0, help="Viterbi polarity switch penalty (pp, --matches only)")
+    ap.add_argument("--pol-penalty", type=float, default=2.0, help="Viterbi polarity switch penalty (pp, --matches/--split-matches)")
     ap.add_argument("--fps", type=int, default=30)
     args = ap.parse_args()
+
+    if args.split_matches:
+        render_split_mosaic(args)
+        return
 
     frames_u8 = np.load(FRAMES_NPY)
     pw = 64 * args.panel_scale
