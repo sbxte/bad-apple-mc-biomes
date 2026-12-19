@@ -233,6 +233,166 @@ def make_fig_crossover():
     print(f"Saved {out}")
 
 
+def make_fig_split():
+    """(e) Frame-splitting mosaic curve: log(tiles) vs median & p90 mismatch (3.4 x 2.3 in)."""
+    import csv
+
+    csv_path = ROOT / "out" / "split_curve.csv"
+    splits, tiles, meds, p90s = [], [], [], []
+    with open(csv_path, newline="") as f:
+        for row in csv.DictReader(f):
+            splits.append(row["split"])
+            tiles.append(int(row["tiles"]))
+            meds.append(float(row["median"]))
+            p90s.append(float(row["p90"]))
+
+    fig, ax = plt.subplots(figsize=(3.4, 2.3))
+    ax.semilogx(tiles, meds, "o-", color="#1f4e79", lw=1.5, ms=4.0, label="Median mismatch (%)")
+    ax.semilogx(tiles, p90s, "s--", color="#b84a14", lw=1.35, ms=3.5, label="p90 mismatch (%)")
+
+    ax.annotate(
+        f"1×1 exact frame\n({meds[0]:.2f}%)",
+        xy=(tiles[0], meds[0]),
+        xytext=(tiles[0] * 1.12, 1.6),
+        fontsize=6.6,
+        fontweight="bold",
+        arrowprops=dict(arrowstyle="->", color="#111111", lw=0.8),
+    )
+
+    ax.set_xticks(tiles)
+    ax.set_xticklabels([f"{t}\n({s})" if t in (1, 4, 16, 48) else str(t) for t, s in zip(tiles, splits)], fontsize=6.6)
+    ax.xaxis.set_minor_locator(plt.NullLocator())
+    ax.set_xlim(0.85, max(tiles) * 1.25)
+    ax.set_ylim(0, max(p90s) * 1.12)
+    ax.set_xlabel("Sub-frames per frame (tiles, log scale)")
+    ax.set_ylabel("Frame mismatch (%)")
+    ax.grid(True, alpha=0.25, lw=0.5)
+    ax.legend(loc="upper right", frameon=True, framealpha=0.94, fontsize=6.6)
+
+    fig.tight_layout(pad=0.35)
+    out = FIG_DIR / "fig_split.pdf"
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {out}")
+
+
+def make_fig_split_examples():
+    """(f) 3x4 comparison for frames 4839 (p30), 1007 (p50), 5032 (p70): Orig | 1x1 | 2x2 | 4x4."""
+    import subprocess
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from render_video import BIOME_LUT, RENDER_BIN, SYM_MAP
+
+    scr = Path("/tmp/claude-1000/s/978890165353/scratchpad")
+    m1 = {int(r["frame"]): r for r in json.load(open(scr / "eval_split_1x1.json"))}
+    m2 = {int(r["frame"]): r for r in json.load(open(scr / "eval_split_2x2.json"))}
+    m4 = {int(r["frame"]): r for r in json.load(open(scr / "eval_split_4x4.json"))}
+
+    frames_u8 = np.load(FRAMES_NPY)
+    target_frames = [(4839, "p30"), (1007, "p50"), (5032, "p70")]
+    panel_scale = 3
+    pw, ph = 64 * panel_scale, 48 * panel_scale
+    sample_scale = 4.0 / panel_scale
+    half_map = 1024.0
+
+    def sample_tile_rgb(cx, cz, ang, mir, out_w, out_h):
+        proc = subprocess.Popen(
+            [str(RENDER_BIN), "batch", "NEWEST", "1", str(out_w), str(out_h)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+        q = f"{cx:.2f} {cz:.2f} {ang:.1f} {sample_scale:.6f} {mir}\n"
+        proc.stdin.write(q.encode("ascii"))
+        proc.stdin.flush()
+        raw = proc.stdout.read(out_w * out_h)
+        proc.stdin.close()
+        proc.wait()
+        ids = np.frombuffer(raw, dtype=np.uint8).reshape((out_h, out_w))
+        return BIOME_LUT[ids]
+
+    def render_entry_rgb(entry, split_r, split_c):
+        if split_r == 1 and split_c == 1:
+            key = "pos" if entry["pos"]["mism_pct"] <= entry["neg"]["mism_pct"] else "neg"
+            ch = entry[key]
+            ang, mir, swapped = SYM_MAP[ch["sym"]]
+            hr, wr = (64, 48) if swapped else (48, 64)
+            cx = (ch["x"] + (wr - 1) / 2.0 - half_map) * 4.0
+            cz = (ch["y"] + (hr - 1) / 2.0 - half_map) * 4.0
+            rgb = sample_tile_rgb(cx, cz, ang, mir, pw, ph)
+            return rgb, float(ch["mism_pct"])
+
+        n_t = split_r * split_c
+        th, tw = 48 // split_r, 64 // split_c
+        tph, tpw = ph // split_r, pw // split_c
+        pos_m = sum(t["pos"]["mism_pct"] for t in entry["tiles"]) / n_t
+        neg_m = sum(t["neg"]["mism_pct"] for t in entry["tiles"]) / n_t
+        key = "pos" if pos_m <= neg_m else "neg"
+        mism = min(pos_m, neg_m)
+
+        proc = subprocess.Popen(
+            [str(RENDER_BIN), "batch", "NEWEST", "1", str(tpw), str(tph)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+        canvas = np.zeros((ph, pw, 3), dtype=np.uint8)
+        for t in entry["tiles"]:
+            r, c = int(t["r"]), int(t["c"])
+            ch = t[key]
+            ang, mir, swapped = SYM_MAP[ch["sym"]]
+            hr, wr = (tw, th) if swapped else (th, tw)
+            cx = (ch["x"] + (wr - 1) / 2.0 - half_map) * 4.0
+            cz = (ch["y"] + (hr - 1) / 2.0 - half_map) * 4.0
+            q = f"{cx:.2f} {cz:.2f} {ang:.1f} {sample_scale:.6f} {mir}\n"
+            proc.stdin.write(q.encode("ascii"))
+            proc.stdin.flush()
+            raw = proc.stdout.read(tpw * tph)
+            ids = np.frombuffer(raw, dtype=np.uint8).reshape((tph, tpw))
+            canvas[r * tph : (r + 1) * tph, c * tpw : (c + 1) * tpw, :] = BIOME_LUT[ids]
+        proc.stdin.close()
+        proc.wait()
+
+        # Subtle 1px grid lines so mosaic seams are honest and clear
+        for r in range(1, split_r):
+            canvas[r * tph, :, :] = (210, 210, 210)
+        for c in range(1, split_c):
+            canvas[:, c * tpw, :] = (210, 210, 210)
+        return canvas, float(mism)
+
+    fig, axes = plt.subplots(3, 4, figsize=(7.0, 4.1))
+    col_headers = ["Original (64×48)", "1×1 exact", "2×2 mosaic", "4×4 mosaic"]
+
+    for row_i, (fr_idx, pct_lbl) in enumerate(target_frames):
+        orig = np.where(frames_u8[fr_idx] >= 128, 255, 0).astype(np.uint8)
+        axes[row_i, 0].imshow(orig, cmap="gray", vmin=0, vmax=255, interpolation="nearest")
+        axes[row_i, 0].set_ylabel(f"{pct_lbl}\n(Fr. {fr_idx})", fontsize=7.5)
+
+        rgb1, m1_pct = render_entry_rgb(m1[fr_idx], 1, 1)
+        rgb2, m2_pct = render_entry_rgb(m2[fr_idx], 2, 2)
+        rgb4, m4_pct = render_entry_rgb(m4[fr_idx], 4, 4)
+
+        for col_i, (rgb, mp) in enumerate([(rgb1, m1_pct), (rgb2, m2_pct), (rgb4, m4_pct)], start=1):
+            axes[row_i, col_i].imshow(rgb, interpolation="nearest")
+            axes[row_i, col_i].set_xlabel(f"{mp:.2f}% mism", fontsize=7.0, labelpad=2.0)
+
+        for col_i in range(4):
+            axes[row_i, col_i].set_xticks([])
+            axes[row_i, col_i].set_yticks([])
+            for sp in axes[row_i, col_i].spines.values():
+                sp.set_visible(True)
+                sp.set_color("#666666")
+                sp.set_linewidth(0.6)
+
+    for col_i, hdr in enumerate(col_headers):
+        axes[0, col_i].set_title(hdr, fontsize=8.0, pad=4.0)
+
+    fig.tight_layout(pad=0.35, w_pad=0.3, h_pad=0.45)
+    out = FIG_DIR / "fig_split_examples.png"
+    fig.savefig(out, dpi=250, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {out}")
+
+
 if __name__ == "__main__":
     A = load_frame_matrix()
     U, S, _ = randomized_svd(A, k=100, q=4, oversample=20, seed=42)
@@ -240,3 +400,5 @@ if __name__ == "__main__":
     make_fig_recon(A, U, frame_idx=1007)
     make_fig_spectrum(A, S)
     make_fig_crossover()
+    if (ROOT / "out" / "split_curve.csv").exists():
+        make_fig_split()
