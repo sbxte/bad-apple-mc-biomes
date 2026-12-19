@@ -19,3 +19,7 @@ scripts/genmap
 # Python caches
 __pycache__/
 *.pyc
+
+# Personal: hand-written signature (never commit; used only for the locally built submission PDF)
+paper/signature.*
+paper/ttd*

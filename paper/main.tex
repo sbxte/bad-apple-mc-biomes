@@ -552,8 +552,10 @@ The Rust implementation and experiment scripts used in this paper are available 
 
 \vspace{1.2em}
 \begin{flushright}
-Bandung, 22 Desember 2026\\[2.8em]
-% \includegraphics[width=3cm]{signature.png}\\[0.4em]
+Bandung, 22 Desember 2026\\[0.3em]
+% The hand-written signature is kept out of the public repository (see .gitignore);
+% without paper/signature.jpg the build leaves blank space for it.
+\IfFileExists{signature.jpg}{\includegraphics[height=1.25cm]{signature.jpg}\\[0.2em]}{\rule{0pt}{1.6cm}\\}
 Author Name\\
 00000000
 \end{flushright}
