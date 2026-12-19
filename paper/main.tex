@@ -236,33 +236,7 @@ expressing $A$ as rank-one ``patterns'' $u_i v_i^\top$ weighted by $\sigma_i$. K
 \section{Problem Statement and Overview}
 \label{sec:problem}
 % ==============================================================================
-\textbf{Input:} 6,572 binary frames $F \in \{-1,+1\}^{48\times 64}$ (white $+1$, black $-1$) and a biome map $S \in \{-1,+1\}^{H\times W}$ of $H\times W$ cells (land $+1$, ocean $-1$; e.g., $2048^2$, Section~\ref{sec:results}). \textbf{Output:} per frame, an offset $p=(y,x)$ (Eq.~\eqref{eq:xcorr_def}, Fig.~\ref{fig:overlay}), angle $\alpha$ (Fig.~\ref{fig:rotation}), mirror flag (the 8 right-angle rotations with or without a mirror are called \texttt{sym8}, Section~\ref{sec:rotation}), and polarity $\pm F$ (the frame or its color inverse, Section~\ref{sec:exact}) minimizing mismatched pixels (Eq.~\eqref{eq:pm1_mism} over $hw$; $0\%$ is exact; Fig.~\ref{fig:overview}).
-
-\begin{figure}[t]
-\centering
-\begin{tikzpicture}[font=\scriptsize,>=Stealth,box/.style={draw,rounded corners=2pt,align=center,inner sep=3pt,fill=black!4}]
-  % frame icon
-  \draw[fill=black] (0,0) rectangle (1.4,1.05);
-  \fill[white] (0.7,0.52) ellipse (0.22 and 0.36);
-  \node[align=center] at (0.7,-0.3) {frame\\$64{\times}48$, $\pm1$};
-  % map icon
-  \fill[blue!50!black!70] (3.6,0) rectangle (7.0,1.05);
-  \fill[green!45!black!60] (3.6,0) .. controls (4.1,0.9) and (4.9,0.9) .. (5.2,0) -- cycle;
-  \fill[green!45!black!60] (6.0,1.05) .. controls (6.2,0.4) and (6.6,0.4) .. (7.0,0.6) -- (7.0,1.05) -- cycle;
-  \draw (3.6,0) rectangle (7.0,1.05);
-  \node[align=center] at (5.3,-0.3) {biome map, ocean/land, $\pm1$};
-  % flow
-  \node[box] (m) at (3.5,-1.75) {slide over every position;\\also rotate, mirror, invert;\\count mismatched pixels};
-  \node[box] (b) at (3.5,-3.0) {best window: $(x,z)$, angle $\alpha$};
-  \node[box] (r) at (3.5,-3.9) {re-sample real biomes there $\rightarrow$ video};
-  \draw[->] (0.7,-0.65) |- (m.west);
-  \draw[->] (5.3,-0.65) |- (m.east);
-  \draw[->] (m) -- (b);
-  \draw[->] (b) -- (r);
-\end{tikzpicture}
-\caption{Overview. Both inputs are reduced to $\pm 1$ images, the best window is found by scoring all positions and orientations, and only the winning window is re-sampled from the real world generator.}
-\label{fig:overview}
-\end{figure}
+\textbf{Input:} 6,572 binary frames $F \in \{-1,+1\}^{48\times 64}$ (white $+1$, black $-1$) and a biome map $S \in \{-1,+1\}^{H\times W}$ of $H\times W$ cells (land $+1$, ocean $-1$; e.g., $2048^2$, Section~\ref{sec:results}). \textbf{Output:} per frame, an offset $p=(y,x)$ (Eq.~\eqref{eq:xcorr_def}, Fig.~\ref{fig:overlay}), angle $\alpha$ (Fig.~\ref{fig:rotation}), mirror flag (the 8 right-angle rotations with or without a mirror are called \texttt{sym8}, Section~\ref{sec:rotation}), and polarity $\pm F$ (the frame or its color inverse, Section~\ref{sec:exact}) minimizing mismatched pixels (Eq.~\eqref{eq:pm1_mism} over $hw$; $0\%$ is exact).
 
 % ==============================================================================
 \section{Exact Matching with the FFT}
