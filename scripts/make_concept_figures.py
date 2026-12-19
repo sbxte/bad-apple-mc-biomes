@@ -526,12 +526,164 @@ def make_fig_svdmix(A: np.ndarray, U: np.ndarray, frame_idx: int = 1007, k: int 
     print(f"Saved {out}; peak tilde {(ty, tx)} vs exact {(ey, ex)}; max|C-Ct|={np.abs(C_exact - C_tilde)[:hv,:wv].max():.0f}")
 
 
+def make_fig_render(A: np.ndarray, frame_idx: int = 1082, alpha_deg: float = 25.0):
+    """Fig. 'rotation': where the rotation happens. (a) search stage: the small frame is rotated
+    (bilinear + threshold, mask mu=0 outside) and slid over the stored, unrotated 1:4 map.
+    (b) render stage: the output pixel lattice is rotated in world coordinates, rounded to blocks,
+    and the world generator is queried at scale 1. Real data throughout."""
+    import subprocess
+    import matplotlib.patches as mpatches
+    import matplotlib.patheffects as pe
+    from matplotlib.colors import ListedColormap
+
+    COL_OCEAN, COL_LAND, ORANGE, GREEN, RED = "#1b3b6f", "#e6d3a7", "#ff8c00", "#00a040", "#c0392b"
+    cmap2 = ListedColormap([COL_OCEAN, COL_LAND])
+    ids = np.load(MAP_NPY)
+    oc_map = lambda a: np.where(np.isin(a, OCEAN_IDS), -1.0, 1.0)
+    al = np.deg2rad(alpha_deg)
+    ca, sa = np.cos(al), np.sin(al)
+    h, w = 48, 64
+    F = A[:, frame_idx].reshape(h, w).astype(np.float64)
+
+    # ---- (a) rotated, thresholded, masked frame in an 80x80 box (same direction as the render stage)
+    n = 80
+    ii, jj = np.mgrid[0:n, 0:n]
+    dz, dx = ii - (n - 1) / 2, jj - (n - 1) / 2         # box coordinates (z down, x right)
+    du = ca * dx + sa * dz                              # source = R(-alpha) (dx, dz)
+    dv = -sa * dx + ca * dz
+    sx, sy = du + (w - 1) / 2, dv + (h - 1) / 2
+    inside = (sx >= 0) & (sx <= w - 1) & (sy >= 0) & (sy <= h - 1)
+    x0i = np.clip(np.floor(sx).astype(int), 0, w - 2); y0i = np.clip(np.floor(sy).astype(int), 0, h - 2)
+    fx, fy = np.clip(sx - x0i, 0, 1), np.clip(sy - y0i, 0, 1)
+    val = ((1 - fy) * ((1 - fx) * F[y0i, x0i] + fx * F[y0i, x0i + 1])
+           + fy * ((1 - fx) * F[y0i + 1, x0i] + fx * F[y0i + 1, x0i + 1]))
+    T = np.where(inside, np.where(val >= 0, 1.0, -1.0), 0.0)      # +-1 inside, 0 (weight mu=0) outside
+
+    # best offset of this masked template on the Fig.-11 map crop (real correlation)
+    y0, x0 = 1332, 1050
+    S = oc_map(ids[y0 : y0 + 128, x0 : x0 + 128])
+    H, W = S.shape
+    P = np.zeros((H, W)); P[:n, :n] = T
+    C = np.fft.ifft2(np.fft.fft2(S) * np.conj(np.fft.fft2(P))).real[: H - n + 1, : W - n + 1]
+    by, bx = np.unravel_index(int(np.argmax(C)), C.shape)
+
+    # ---- (b) real world patch: 6x6 stored cells and the 24x24 blocks under them
+    r0, c0 = 1431, 1122
+    cells = oc_map(ids[r0 : r0 + 6, c0 : c0 + 6])
+    cxw, czw = (c0 - 1024) * 4 + 11.5, (r0 - 1024) * 4 + 11.5
+    tmp = Path("/tmp/claude_render_patch.bin")
+    subprocess.run([str(ROOT / "rust_core" / "cubiomes_render"), "sample", "NEWEST", "1", str(cxw), str(czw),
+                    "0", "1", "0", "24", "24", str(tmp)], check=True)
+    blocks = oc_map(np.fromfile(tmp, np.uint8).reshape(24, 24))
+    tmp.unlink()
+    # rotated output lattice: spacing 4/3 block (192x144 panel for a 64x48 frame), rotated by alpha
+    nu, nv, sp = 12, 9, 4.0 / 3.0
+    uu, vv = np.meshgrid((np.arange(nu) - (nu - 1) / 2) * sp, (np.arange(nv) - (nv - 1) / 2) * sp)
+    px = 11.5 + ca * uu - sa * vv
+    pz = 11.5 + sa * uu + ca * vv
+    rx, rz = np.clip(np.rint(px).astype(int), 0, 23), np.clip(np.rint(pz).astype(int), 0, 23)
+    dot_val = blocks[rz, rx]
+
+    Wd, Hd = 7.0, 2.02
+    fig = plt.figure(figsize=(Wd, Hd))
+    def axin(x0_, y0_, w_, h_):
+        a = fig.add_axes([x0_ / Wd, y0_ / Hd, w_ / Wd, h_ / Hd])
+        a.set_xticks([]); a.set_yticks([])
+        for sp_ in a.spines.values():
+            sp_.set_visible(True); sp_.set_color("#666666"); sp_.set_linewidth(0.5)
+        return a
+    lab = dict(fontsize=5.8, labelpad=2.0, linespacing=1.1)
+    yc = 0.93
+
+    # A1: frame
+    a1 = axin(0.08, yc - 0.265, 0.70, 0.53)
+    a1.imshow(F, cmap="gray", vmin=-1, vmax=1, interpolation="nearest")
+    a1.set_xlabel("frame $F$ ($\\pm 1$,\n$64\\times 48$)", **lab)
+    # A2: rotated + masked
+    a2 = axin(1.16, yc - 0.35, 0.70, 0.70)
+    cm3 = ListedColormap(["#111111", "#d9d9d9", "#f4f4f4"])
+    a2.imshow(T, cmap=cm3, vmin=-1, vmax=1, interpolation="nearest")
+    a2.set_xlabel("rotated by $\\alpha$, thresholded;\ngray: weight $\\mu=0$ ($80\\times 80$)", **lab)
+    # A3: stored map with the template
+    a3 = axin(2.27, yc - 0.46, 0.92, 0.92)
+    a3.imshow(S, cmap=cmap2, vmin=-1, vmax=1, interpolation="nearest")
+    a3.contour(np.arange(bx, bx + n), np.arange(by, by + n), np.where(T == 0, 0.5, T), levels=[0.0],
+               colors=ORANGE, linewidths=0.7)
+    # footprint of the rotated rectangle
+    corners = np.array([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]])
+    rc = np.stack([ca * corners[:, 0] - sa * corners[:, 1], sa * corners[:, 0] + ca * corners[:, 1]], 1)
+    cxb, czb = bx + (n - 1) / 2, by + (n - 1) / 2
+    a3.add_patch(mpatches.Polygon(rc + [cxb, czb], closed=True, fill=False, edgecolor=GREEN, linewidth=0.9))
+    a3.set_xlim(-0.5, 127.5); a3.set_ylim(127.5, -0.5)
+    a3.set_xlabel("slid over the stored map,\nwhich is never rotated", **lab)
+
+    # B1: stored cells
+    b1 = axin(3.74, yc - 0.70, 1.40, 1.40)
+    b1.imshow(cells, cmap=cmap2, vmin=-1, vmax=1, interpolation="nearest")
+    for k_ in range(1, 6):
+        b1.axvline(k_ - 0.5, color="white", lw=0.4, alpha=0.7); b1.axhline(k_ - 0.5, color="white", lw=0.4, alpha=0.7)
+    b1.set_xlabel("stored map: 6$\\times$6 cells,\none cell = 4$\\times$4 blocks", **lab)
+    # B2: blocks + lattice
+    b2 = axin(5.46, yc - 0.70, 1.40, 1.40)
+    b2.imshow(blocks, cmap=cmap2, vmin=-1, vmax=1, interpolation="nearest")
+    for k_ in range(1, 6):
+        b2.axvline(4 * k_ - 0.5, color="white", lw=0.4, alpha=0.7); b2.axhline(4 * k_ - 0.5, color="white", lw=0.4, alpha=0.7)
+    b2.scatter(px.ravel(), pz.ravel(), s=5, c=np.where(dot_val.ravel() < 0, COL_OCEAN, COL_LAND),
+               edgecolors="#111111", linewidths=0.35, zorder=3)
+    # one dot's rounding: outline the block it lands in
+    d_idx = int(np.argmin(np.abs(pz - 12.5).ravel() + 0.02 * np.abs(px - 5).ravel()))
+    qx, qz = rx.ravel()[d_idx], rz.ravel()[d_idx]
+    b2.add_patch(mpatches.Rectangle((qx - 0.5, qz - 0.5), 1, 1, fill=False, edgecolor="#111111", linewidth=0.9, zorder=4))
+    # lattice axes (u, v) at the lattice corner and the angle alpha
+    p0 = np.array([px[0, 0], pz[0, 0]])
+    halo = [pe.withStroke(linewidth=1.6, foreground="white")]
+    b2.add_patch(mpatches.FancyArrowPatch(tuple(p0), tuple(p0 + 4.2 * np.array([ca, sa])), arrowstyle="-|>",
+                                          mutation_scale=5, color=RED, lw=0.9, zorder=5, path_effects=halo))
+    b2.add_patch(mpatches.FancyArrowPatch(tuple(p0), tuple(p0 + 4.2 * np.array([-sa, ca])), arrowstyle="-|>",
+                                          mutation_scale=5, color=RED, lw=0.9, zorder=5, path_effects=halo))
+    b2.plot([p0[0], p0[0] + 4.6], [p0[1], p0[1]], color=RED, lw=0.5, ls=(0, (2, 1.5)), zorder=5)
+    b2.text(*(p0 + 4.8 * np.array([ca, sa]) + [0.3, 0.3]), "$u$", color=RED, fontsize=6.2, zorder=6, path_effects=halo)
+    b2.text(*(p0 + 4.8 * np.array([-sa, ca]) + [-0.6, 0.4]), "$v$", color=RED, fontsize=6.2, zorder=6, path_effects=halo)
+    b2.text(p0[0] + 2.6, p0[1] + 0.9, "$\\alpha$", color=RED, fontsize=5.6, zorder=6, path_effects=halo)
+    b2.set_xlim(-0.5, 23.5); b2.set_ylim(23.5, -0.5)
+    b2.set_xlabel("world blocks under it, real borders;\nrotated output lattice (dots)", **lab)
+    # world axes
+    for a_ in (b1, b2):
+        a_.annotate("", xy=(1.0, 1.045), xytext=(0.0, 1.045), xycoords="axes fraction", textcoords="axes fraction",
+                    arrowprops=dict(arrowstyle="-|>", lw=0.6, color="#333333", mutation_scale=4), annotation_clip=False)
+        a_.text(1.0, 1.06, "$x$", transform=a_.transAxes, fontsize=5.8, ha="right", va="bottom")
+        a_.annotate("", xy=(-0.045, 0.0), xytext=(-0.045, 1.0), xycoords="axes fraction", textcoords="axes fraction",
+                    arrowprops=dict(arrowstyle="-|>", lw=0.6, color="#333333", mutation_scale=4), annotation_clip=False)
+        a_.text(-0.06, 0.0, "$z$", transform=a_.transAxes, fontsize=5.8, ha="right", va="top")
+
+    # headers and arrows
+    fig.text(1.66 / Wd, 1.90 / Hd, "(a) search: the frame is rotated, the map is not", ha="center", fontsize=6.6, weight="bold")
+    fig.text(5.30 / Wd, 1.90 / Hd, "(b) render: the sampling lattice is rotated in the world", ha="center", fontsize=6.6, weight="bold")
+    def arrow(xa, xb, txt):
+        fig.add_artist(mpatches.FancyArrowPatch((xa / Wd, yc / Hd), (xb / Wd, yc / Hd), transform=fig.transFigure,
+                                                arrowstyle="-|>", mutation_scale=6, lw=0.8, color="#222222"))
+        fig.text((xa + xb) / 2 / Wd, (yc + 0.07) / Hd, txt, ha="center", va="bottom", fontsize=5.4, linespacing=1.05)
+    arrow(0.82, 1.12, "rotate\nby $\\alpha$")
+    arrow(1.90, 2.23, "slide,\ncount")
+    fig.add_artist(mpatches.FancyArrowPatch((3.27 / Wd, yc / Hd), (3.64 / Wd, yc / Hd), transform=fig.transFigure,
+                                            arrowstyle="-|>", mutation_scale=6, lw=0.8, color="#222222"))
+    fig.text(3.455 / Wd, (yc + 0.07) / Hd, "winner", ha="center", va="bottom", fontsize=5.4)
+    fig.text(5.28 / Wd, (yc + 0.03) / Hd, "", fontsize=5)
+    fig.add_artist(mpatches.FancyArrowPatch((5.18 / Wd, yc / Hd), (5.43 / Wd, yc / Hd), transform=fig.transFigure,
+                                            arrowstyle="-|>", mutation_scale=5, lw=0.7, color="#555555", ls=":"))
+    out = FIG_DIR / "fig_rotation_stages.pdf"
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {out}; best offset ({by},{bx}) alpha={alpha_deg}")
+
+
 if __name__ == "__main__":
     A = load_frame_matrix()
     U, S, _ = randomized_svd(A, k=100, q=4, oversample=20, seed=42)
     make_fig_basis(U, S)
     make_fig_recon(A, U, frame_idx=1007)
     make_fig_svdmix(A, U, frame_idx=1007, k=20)
+    make_fig_render(A, frame_idx=1082, alpha_deg=25.0)
     make_fig_spectrum(A, S)
     make_fig_crossover()
     if (ROOT / "out" / "split_curve.csv").exists():
