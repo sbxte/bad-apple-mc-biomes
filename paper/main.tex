@@ -358,7 +358,7 @@ Most \textit{Bad Apple!!} frames are one or two large white or black blobs on a 
 
 \textbf{Step 1: correlation is linear.} Correlating the map with a weighted sum of images gives the same weighted sum of the separate correlations, because Eq.~\eqref{eq:xcorr_def} is a sum of products that are each linear in $F$.
 
-\textbf{Step 2: write each frame as a recipe.} Reshape the first $k$ columns $u_1,\dots,u_k$ of $U$ (Section~\ref{sec:theory}-D) into $k$ basis images $B_1,\dots,B_k$ of size $h\times w$. The recipe of frame $f_i$ (the $i$-th column of $A$) is its $k$ coefficients $c_i = U_k^\top f_i$, where $U_k$ is $U$ cut down to $k$ columns. Entry $j$ of $c_i$ is the dot product of $f_i$ with $u_j$ (Section~\ref{sec:theory}-A), so $c_i$ holds the coordinates of $f_i$ in the orthonormal basis $u_1,\dots,u_k$~\cite{munir_algeo}. Then $f_i \approx \sum_j c_{ij}B_j$ (Fig.~\ref{fig:recon}). This is the eigenface construction of the second major assignment (Tubes 2~\cite{tubes2}, PCA through the SVD), with ``eigenframes'' for faces. The one difference is that the frames are not mean-centered, so $u_1$ plays the mean's role (Fig.~\ref{fig:basis}).
+\textbf{Step 2: write each frame as a recipe.} Reshape the first $k$ columns $u_1,\dots,u_k$ of $U$ (Section~\ref{sec:theory}-D) into $k$ basis images $B_1,\dots,B_k$ of size $h\times w$. The recipe of frame $f_i$ (the $i$-th column of $A$) is its $k$ coefficients $c_i = U_k^\top f_i$, where $U_k$ is $U$ cut down to $k$ columns. Entry $j$ of $c_i$ is the dot product of $f_i$ with $u_j$ (Section~\ref{sec:theory}-A), so $c_i$ holds the coordinates of $f_i$ in the orthonormal basis $u_1,\dots,u_k$~\cite{munir_algeo}. Then $f_i \approx \sum_j c_{ij}B_j$ (Fig.~\ref{fig:recon}). The basis images play the role of eigenfaces~\cite{munir_eigenface} (images written as combinations of a few eigenvectors of their covariance matrix), here ``eigenframes'': the $u_j$ are eigenvectors of $AA^\top$~\cite{munir_algeo}. Unlike the covariance version, the frames are not mean-centered, so $u_1$ plays the mean's role (Fig.~\ref{fig:basis}).
 
 \textbf{Step 3: correlate the map with each pattern once.} Compute $M_j = \mathrm{corr}(S, B_j)$ for $j=1,\dots,k$ with the FFT of Section~\ref{sec:exact}-B. This is the only expensive step.
 
@@ -369,7 +369,7 @@ Most \textit{Bad Apple!!} frames are one or two large white or black blobs on a 
 \end{equation}
 For a batch of frames, this is one dense matrix product between the coefficient matrix $C_{\mathrm{coef}}$ (row $i$ is $c_i^\top$) and the stack $M$ of the $k$ maps. Such a product is a general matrix multiply (GEMM) from the Basic Linear Algebra Subprograms (BLAS) interface~\cite{dongarra1990}, heavily optimized and run here through \texttt{faer}~\cite{faer}.
 
-\textbf{Step 5: repair the approximation.} Because $\tilde{C}_i$ is only approximate, its best position need not be the true best, so the matcher keeps several candidates and checks them exactly. High scores come in clumps (if offset $p$ scores high, so do its neighbors), so a plain top-50 list would hold copies of one peak. Non-maximum suppression (NMS~\cite{neubeck2006}) avoids this: it divides the map into $8\times 8$ blocks and keeps only the highest-scoring offset of each. The best $K = 50$ survivors for each polarity ($\pm F$, Section~\ref{sec:exact}-A) are rescored with the exact dot product of Eq.~\eqref{eq:xcorr_def} and Eq.~\eqref{eq:pm1_mism}, and the best of them is the match.
+\textbf{Step 5: repair the approximation.} Because $\tilde{C}_i$ is only approximate, its best position need not be the true best, so the matcher keeps several candidates and checks them exactly. High scores come in clumps (if offset $p$ scores high, so do its neighbors), so a plain top-50 list would hold copies of one peak. Non-maximum suppression (NMS~\cite{neubeck2006}) avoids this: it divides the map into $8\times 8$ blocks and keeps only the highest-scoring offset of each. The best $K = 50$ survivors for each polarity ($\pm F$, Section~\ref{sec:exact}-A) are rescored with the exact dot product of Eq.~\eqref{eq:xcorr_def} and Eq.~\eqref{eq:pm1_mism}.
 
 \begin{figure*}[t]
 \centering
@@ -482,7 +482,7 @@ Polarity is not the only thing that flickers. Picking the best rotation, mirror 
 % ==============================================================================
 This paper searched an unmodified Minecraft biome map for each \textit{Bad Apple!!} frame by writing both as $\pm 1$ images, so that the number of mismatched pixels follows from one dot product (Eq.~\eqref{eq:pm1_mism}). The FFT scores every position at once (Section~\ref{sec:exact}, Fig.~\ref{fig:freqpipe}), and the SVD replaces most per-frame FFT work with a small set of basis images (Section~\ref{sec:svd}).
 
-\textbf{Matching quality.} With the exact FFT matcher on the \texttt{1:4} map, the median mismatch is 8.68\% at $2048^2$ cells and 7.47\% at $4096^2$, and 6.74\% at $8192^2$ (Section~\ref{sec:results}-B). Rotations in $5^\circ$ steps (Section~\ref{sec:rotation}) lower the median from 8.63\% to 6.71\% on the 40-frame subset (Section~\ref{sec:results}-D). Relaxing the exact-frame requirement helps far more than enlarging the map: matching $2\times 2$ and $4\times 4$ tiles of each frame independently lowers the median to 3.29\% and 1.16\% (Section~\ref{sec:results}-E, Fig.~\ref{fig:splitex}), because a small tile can follow a sharp contour that a whole frame cannot.
+\textbf{Matching quality.} With the exact FFT matcher on the \texttt{1:4} map, the median mismatch is 8.68\% at $2048^2$ cells and 7.47\% at $4096^2$, and 6.74\% at $8192^2$ (Section~\ref{sec:results}-B). Rotations in $5^\circ$ steps (Section~\ref{sec:rotation}) lower the median from 8.63\% to 6.71\% on the 40-frame subset (Section~\ref{sec:results}-D). Relaxing the exact-frame requirement helps far more than enlarging the map: matching $2\times 2$ and $4\times 4$ tiles of each frame independently lowers the median to 3.29\% and 1.16\% (Section~\ref{sec:results}-E, Fig.~\ref{fig:splitex}).
 
 \textbf{Speed.} On 12 threads, SVD matching is 2.6--4.2$\times$ faster than tiled FFT and 18--28$\times$ faster than popcount (Table~\ref{tab:timing}). The measured break-even rank $k \approx 174$ (Fig.~\ref{fig:crossover}) is about $6\times$ the flop-count prediction of Eq.~\eqref{eq:breakeven}, consistent with matrix multiplication running much closer to peak hardware speed than a 2D FFT (Eq.~\eqref{eq:breakeven_hw}).
 
@@ -514,8 +514,7 @@ Bandung, 22 Desember 2026\\[0.1em]
 % The hand-written signature is kept out of the public repository (see .gitignore);
 % without paper/signature.jpg the build leaves blank space for it.
 \IfFileExists{signature.jpg}{\includegraphics[height=0.95cm]{signature.jpg}\\[0.1em]}{\rule{0pt}{1.1cm}\\}
-Author Name\\
-00000000
+Author Name, 00000000
 \end{flushright}
 
 \end{document}
