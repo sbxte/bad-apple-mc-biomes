@@ -1,5 +1,5 @@
 use anyhow::Result;
-use badapple_mc::{correlate, io, popcount, rotate, svd};
+use badapple_mc::{correlate, io, popcount, rotate, smooth, svd, video};
 use clap::{Parser, Subcommand};
 use faer::Par;
 use ndarray::{Array3, s};
@@ -128,6 +128,67 @@ enum Cmd {
         out_json: PathBuf,
         #[arg(long, default_value_t = false)]
         resume: bool,
+    },
+    /// Temporal Viterbi smoothing over per-frame candidate matches.
+    Smooth {
+        #[arg(long)]
+        matches: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 12.0)]
+        lam_pol: f64,
+        #[arg(long, default_value_t = 8.0)]
+        lam_pos: f64,
+        #[arg(long, default_value_t = 48.0)]
+        pos_cap: f64,
+        #[arg(long, default_value_t = 6.0)]
+        lam_rot: f64,
+        #[arg(long, default_value_t = 8.0)]
+        lam_mir: f64,
+    },
+    /// Merge chunked sweep-video JSON files into one sorted JSON.
+    Merge {
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = false)]
+        allow_partial: bool,
+        #[arg(required = true)]
+        chunks: Vec<PathBuf>,
+    },
+    /// Render matched frames (path, matches, or split mosaic) to MP4 via cubiomes_render + ffmpeg.
+    Render {
+        #[arg(long)]
+        path: Option<PathBuf>,
+        #[arg(long)]
+        matches: Option<PathBuf>,
+        #[arg(long)]
+        split_matches: Option<PathBuf>,
+        #[arg(long, default_value = "../data/frames/badapple_64x48.npy")]
+        frames: PathBuf,
+        #[arg(long)]
+        render_bin: Option<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        audio: Option<PathBuf>,
+        #[arg(long, default_value_t = false)]
+        grid: bool,
+        #[arg(long, default_value_t = 2048)]
+        map_size: usize,
+        #[arg(long, default_value_t = 3)]
+        panel_scale: usize,
+        #[arg(long, default_value_t = 2.0)]
+        pol_penalty: f64,
+        #[arg(long, default_value_t = 30)]
+        fps: usize,
+        #[arg(long, default_value_t = 0)]
+        start: usize,
+        #[arg(long)]
+        end: Option<usize>,
+        #[arg(long)]
+        max_frames: Option<usize>,
+        #[arg(long, default_value_t = 4)]
+        threads: usize,
     },
 }
 
@@ -1272,5 +1333,54 @@ fn main() -> Result<()> {
         } => run_sweep_video(
             map, frames, start, end, step_deg, batch, cands, ckpt_every, threads, out_json, resume,
         ),
+        Cmd::Smooth {
+            matches,
+            out,
+            lam_pol,
+            lam_pos,
+            pos_cap,
+            lam_rot,
+            lam_mir,
+        } => smooth::run_smooth(matches, out, lam_pol, lam_pos, pos_cap, lam_rot, lam_mir),
+        Cmd::Merge {
+            out,
+            allow_partial,
+            chunks,
+        } => smooth::run_merge(out, chunks, allow_partial),
+        Cmd::Render {
+            path,
+            matches,
+            split_matches,
+            frames,
+            render_bin,
+            out,
+            audio,
+            grid,
+            map_size,
+            panel_scale,
+            pol_penalty,
+            fps,
+            start,
+            end,
+            max_frames,
+            threads,
+        } => video::run_render(video::RenderConfig {
+            path_json: path,
+            matches_json: matches,
+            split_matches_json: split_matches,
+            frames_npy: frames,
+            render_bin,
+            out_mp4: out,
+            audio,
+            grid,
+            map_size,
+            panel_scale,
+            pol_penalty,
+            fps,
+            start,
+            end,
+            max_frames,
+            threads,
+        }),
     }
 }
