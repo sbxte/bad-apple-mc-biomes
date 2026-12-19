@@ -99,8 +99,6 @@ where $(r, c)$ indexes pixels inside $F$. Image processing knows this sliding we
 \end{figure*}
 
 \subsection{Complex Numbers and Rotation}
-A complex number $z = a + bi$ ($i^2 = -1$) represents a plane point $(a, b)$, with conjugate $\bar z = a - bi$ reflected across the real axis~\cite{munir_algeo}. In polar form, $z = re^{i\theta} = r(\cos\theta + i\sin\theta)$ by Euler's formula, where $r = \sqrt{a^2+b^2}$ is length and $\theta$ is angle. Multiplying two complex numbers multiplies lengths and \emph{adds angles}, so multiplying by $e^{i\alpha}$ (length 1) rotates a point by angle $\alpha$ around the origin without changing its distance (Fig.~\ref{fig:rotation}). Complex rotation is used twice: in the Discrete Fourier Transform (DFT) of Section~\ref{sec:theory}-C, and for rotating map coordinates in Section~\ref{sec:rotation}.
-
 \begin{figure}[H]
 \centering
 \begin{tikzpicture}[font=\scriptsize,>=Stealth,scale=1.15]
@@ -120,6 +118,8 @@ A complex number $z = a + bi$ ($i^2 = -1$) represents a plane point $(a, b)$, wi
 \caption{Multiplying by $e^{i\alpha}$ rotates every point of a sampling grid by $\alpha$ about the origin. Section~\ref{sec:rotation} uses this rotation to sample the real map along tilted rows.}
 \label{fig:rotation}
 \end{figure}
+
+A complex number $z = a + bi$ ($i^2 = -1$) represents a plane point $(a, b)$, with conjugate $\bar z = a - bi$ reflected across the real axis~\cite{munir_algeo}. In polar form, $z = re^{i\theta} = r(\cos\theta + i\sin\theta)$ by Euler's formula, where $r = \sqrt{a^2+b^2}$ is length and $\theta$ is angle. Multiplying two complex numbers multiplies lengths and \emph{adds angles}, so multiplying by $e^{i\alpha}$ (length 1) rotates a point by angle $\alpha$ around the origin without changing its distance (Fig.~\ref{fig:rotation}). Complex rotation is used twice: in the Discrete Fourier Transform (DFT) of Section~\ref{sec:theory}-C, and for rotating map coordinates in Section~\ref{sec:rotation}.
 
 \subsection{From Rotation to the Fourier Transform}
 Sliding the template over every offset costs $O(P\,hw)$ operations (Section~\ref{sec:theory}-A); the DFT reduces sliding to multiplication. It repeats the complex rotation of Section~\ref{sec:theory}-B; visual guides appear in~\cite{3b1b_fourier,swanson_fourier,reducible_fft}. For a signal of length $N$, place $N$ evenly spaced points on the unit circle, the $N$-th roots of unity $\omega^n$ ($n = 0, \dots, N-1$) with $\omega = e^{-2\pi i/N}$ (Fig.~\ref{fig:roots}). Multiplying by $\omega$ turns a point $360^\circ/N$ clockwise, so $1, \omega, \omega^2, \dots$ return to 1 after $N$ steps.
@@ -507,12 +507,12 @@ The exact-frame search of Section~\ref{sec:exact} answers ``does this frame exis
 
 
 
-\begin{figure*}[!t]
+\begin{figure}[!t]
 \centering
-\figfile{fig_split_examples.png}{0.4\textwidth}
+\figfile{fig_split_examples.png}{\columnwidth}
 \caption{Three frames (30th, 50th, 70th percentile): original, exact $1\times 1$ match, $2\times 2$ mosaic, $4\times 4$ mosaic, with the matcher's mismatch.}
 \label{fig:splitex}
-\end{figure*}
+\end{figure}
 
 \subsection{Full-Length Video}
 All 6,572 frames ($2048^2$, \texttt{1:4}, \texttt{sym8 + flip}, SVD $k = 20$) are matched in 191.0~s with median mismatch 8.82\% and p90 16.41\%. A frame and its color inverse match equally well, so choosing the better polarity independently per frame makes the video flash between black-on-white and white-on-black 1,004 times. A Viterbi pass~\cite{viterbi1967} (dynamic programming that finds the cheapest path through a sequence of choices, here the polarity of each frame) minimizes total mismatch plus a penalty of $\lambda = 2.0$~pp per flip (a flip is only taken if it saves more than 2.0 percentage points of mismatch). This cuts flips from 1,004 to 137 at a cost of only $+0.07$~pp (median 8.89\%). True-sample rendering at $192\times 144$ per panel (the original frame and its match side by side) and H.264 (a standard video codec) encoding take 136.1~s, so this first, fast video takes 5 min 27 s end to end on the test machine of Section~\ref{sec:results}-A.
