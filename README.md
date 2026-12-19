@@ -50,6 +50,16 @@ cargo build --release
 ./target/release/badapple-mc match-video --k 20 --batch 512 --threads 12 --out-json ../out/matches.json
 ```
 
+Temporally smooth rotation search for the video (15-degree sweep, 64 candidates per frame,
+chunked and resumable; split frame ranges across machines and merge afterwards):
+```bash
+./target/release/badapple-mc sweep-video --start 0 --end 6572 --step-deg 15 --out-json ../out/sw.json --resume
+python3 scripts/merge_matches.py out/merged.json out/sw.json      # merges chunks, checks for gaps
+python3 scripts/smooth_matches.py --matches out/merged.json --out out/path.json \
+    --lam-pol 12 --lam-pos 8 --pos-cap 48 --lam-rot 6 --lam-mir 8   # Viterbi over candidates
+python3 scripts/render_video.py --path out/path.json --out out/badapple_smooth.mp4
+```
+
 Render the matched frames into a side-by-side video (polarity Viterbi smoothing,
 true-sampled biomes via `cubiomes_render batch`, H.264 via `ffmpeg`):
 ```bash
