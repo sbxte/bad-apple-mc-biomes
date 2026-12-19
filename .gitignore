@@ -9,8 +9,13 @@ data/maps/
 data/frames/
 data/*.mp4
 data/*.bin
+out/
 
 # Compiled binaries and Rust build artifacts
 rust_core/target/
 rust_core/cubiomes_render
 scripts/genmap
+
+# Python caches
+__pycache__/
+*.pyc
