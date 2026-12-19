@@ -27,6 +27,7 @@
 }
 \pagestyle{plain}
 
+\renewcommand{\topfraction}{0.95}\renewcommand{\dbltopfraction}{0.95}\renewcommand{\textfraction}{0.05}\renewcommand{\dblfloatpagefraction}{0.8}
 \begin{document}
 
 \title{FFT Correlation versus SVD-Compressed Templates:\\
@@ -408,10 +409,26 @@ Fig.~\ref{fig:visual} shows six matched frames chosen at fixed percentiles, rend
 \label{fig:visual}
 \end{figure*}
 
+\subsection{Splitting Frames: Fidelity Versus Honesty}
+The exact-frame search of Section~\ref{sec:exact} answers ``does this frame exist in Minecraft?''. Cutting each frame into an $R\times C$ grid of tiles and matching every tile independently answers an easier question, because a small piece of a silhouette is much easier to find than the whole. Fig.~\ref{fig:split} shows how fast the mismatch collapses (SVD matcher, $k = 20$, 200 frozen frames): the median falls from 8.74\% for the whole frame to 3.29\% for $2\times 2$ tiles, 1.16\% for $4\times 4$, and 0.33\% for $8\times 8$-pixel tiles. At the extreme of one pixel per tile the mismatch would be trivially zero. Only the $1\times 1$ point is the claim ``this exact frame exists''. Anything finer is a mosaic of exact sub-frames, and the videos produced this way are labeled as such. Full-length mosaic videos take 719~s ($2\times 2$) and 2,902~s ($4\times 4$) to match on 12 threads, and a shared-polarity Viterbi pass cuts polarity flips from 1,910 to 53 and from 2,266 to 19, respectively. Fig.~\ref{fig:splitex} compares the three versions on the same frames.
+
+\begin{figure}[!t]
+\centering
+\figfile{fig_split.pdf}{\columnwidth}
+\caption{Median and 90th-percentile mismatch versus number of tiles per frame. Only the leftmost point is an exact frame.}
+\label{fig:split}
+\end{figure}
+
+\begin{figure*}[!t]
+\centering
+\figfile{fig_split_examples.png}{0.9\textwidth}
+\caption{Three frames (30th, 50th, and 70th percentile) as the original, the exact $1\times 1$ match, a $2\times 2$ mosaic, and a $4\times 4$ mosaic, with true-sampled mismatch.}
+\label{fig:splitex}
+\end{figure*}
+
 \subsection{Full-Length Video}
 All 6,572 frames ($2048^2$, \texttt{1:4}, \texttt{sym8 + flip}, SVD $k = 20$) are matched in 191.0~s with median mismatch 8.82\% and p90 16.41\%. A frame and its color inverse match equally well, so choosing the better polarity independently per frame makes the video flash between black-on-white and white-on-black 1,004 times. A Viterbi pass (dynamic programming over the sequence of polarity choices) minimizes total mismatch plus a penalty of $\lambda = 2.0$~pp per flip. This cuts flips from 1,004 to 137 at a cost of only $+0.07$~pp (median 8.89\%). True-sample rendering at $192\times 144$ per panel and H.264 encoding take 136.1~s, so the final 8.7~MB video takes 5 min 27 s end to end on the laptop.
 
-\FloatBarrier
 % ==============================================================================
 \section{Conclusion and Limitations}
 \label{sec:conclusion}
