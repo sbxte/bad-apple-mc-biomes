@@ -276,13 +276,78 @@ def make_fig_split():
     print(f"Saved {out}")
 
 
+# Biome id -> RGB used by the video renderer (same table as rust_core/src/video.rs).
+BIOME_LUT = np.full((256, 3), 120, dtype=np.uint8)
+_COLORS = {
+    0: (0, 0, 112),
+    1: (141, 179, 96),
+    2: (250, 148, 24),
+    3: (96, 96, 96),
+    4: (5, 102, 33),
+    5: (11, 102, 89),
+    6: (7, 249, 178),
+    7: (0, 0, 255),
+    10: (112, 112, 214),
+    11: (160, 160, 255),
+    12: (255, 255, 255),
+    14: (255, 0, 255),
+    16: (250, 222, 85),
+    21: (83, 123, 9),
+    23: (98, 139, 23),
+    24: (0, 0, 48),
+    25: (162, 162, 132),
+    26: (250, 240, 192),
+    27: (48, 116, 68),
+    29: (64, 81, 26),
+    30: (49, 85, 74),
+    32: (89, 102, 81),
+    35: (189, 178, 95),
+    36: (167, 157, 100),
+    37: (217, 69, 21),
+    38: (176, 151, 101),
+    44: (0, 0, 172),
+    45: (0, 0, 144),
+    46: (32, 32, 112),
+    48: (0, 0, 64),
+    49: (32, 32, 56),
+    50: (64, 64, 144),
+    129: (181, 219, 136),
+    132: (45, 142, 73),
+    140: (180, 220, 220),
+    149: (123, 163, 49),
+    155: (88, 156, 108),
+    160: (129, 142, 121),
+    177: (140, 164, 96),
+    178: (223, 236, 229),
+    179: (218, 237, 235),
+    180: (192, 216, 224),
+    181: (234, 245, 245),
+    182: (160, 160, 160),
+    185: (247, 185, 204),
+}
+for _bid, _col in _COLORS.items():
+    BIOME_LUT[_bid] = _col
+
+# Sym8 -> (base_angle_deg for cubiomes_render at theta=0, mirror, swapped_hw)
+# Checked against rotate::apply_sym: rot90_ccw(k) moves (r, c) -> (w-1-c, r),
+# so sampling the inverse in world coords uses -90*k.
+SYM_MAP = {
+    "R0": (0.0, 0, False),
+    "R90": (270.0, 0, True),
+    "R180": (180.0, 0, False),
+    "R270": (90.0, 0, True),
+    "M0": (0.0, 1, False),
+    "M90": (270.0, 1, True),
+    "M180": (180.0, 1, False),
+    "M270": (90.0, 1, True),
+}
+
+
 def make_fig_split_examples():
     """(f) 3x4 comparison for frames 4839 (p30), 1007 (p50), 5032 (p70): Orig | 1x1 | 2x2 | 4x4."""
     import subprocess
-    import sys
 
-    sys.path.insert(0, str(ROOT / "scripts"))
-    from render_video import BIOME_LUT, RENDER_BIN, SYM_MAP
+    RENDER_BIN = ROOT / "rust_core" / "cubiomes_render"
 
     scr = Path("/tmp/claude-1000/s/978890165353/scratchpad")
     m1 = {int(r["frame"]): r for r in json.load(open(scr / "eval_split_1x1.json"))}

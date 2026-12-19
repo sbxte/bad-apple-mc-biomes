@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// Map Sym8 label to (base_angle_deg at theta=0, mirror flag, swapped_hw).
-/// Matches `SYM_MAP` in `scripts/render_video.py`.
+/// `rot90_ccw(k)` in `rotate::apply_sym` sends (r, c) to (w-1-c, r), so sampling the inverse
+/// in world coordinates uses -90*k degrees (R90 -> 270, R270 -> 90); the `M*` labels mirror first.
 #[inline]
 pub fn sym_info(sym: &str) -> Result<(f64, i32, bool)> {
     match sym {
@@ -24,7 +25,9 @@ pub fn sym_info(sym: &str) -> Result<(f64, i32, bool)> {
 
 /// Convert a match choice (with optional `theta_deg`) to `(cx, cz, angle_deg, mirror)`
 /// in world block coordinates for `cubiomes_render`.
-/// Identical to `match_to_render_query` in `scripts/render_video.py`.
+/// Convert a match (symmetry, angle, window corner `(y, x)` in map cells) to the
+/// `(cx, cz, angle_deg, mirror)` query of `cubiomes_render`: the world-block center of the
+/// (rotated) window and the sampling-lattice angle (`-90k - theta`, or `-90k + theta` with a mirror).
 pub fn match_to_render_query(
     sym: &str,
     theta_deg: f64,
@@ -552,5 +555,61 @@ mod tests {
         let (_, _, ang_m, mir_m) = match_to_render_query("M90", 75.0, 10, 20, 1024.0).unwrap();
         assert!((ang_m - 345.0).abs() < 1e-9);
         assert_eq!(mir_m, 1);
+    }
+
+    /// Reference values produced by the original Python `match_to_render_query`
+    /// (x = 1000, y = 1300, half_map = 1024) for every symmetry at several angles.
+    #[test]
+    fn test_match_to_render_query_matches_python_reference() {
+        let table: &[(&str, f64, f64, f64, f64, i32)] = &[
+        ("M0", 0.0, 30.0, 1198.0, 0.0, 1),
+        ("M0", 15.0, 56.0, 1232.0, 15.0, 1),
+        ("M0", 30.0, 66.0, 1254.0, 30.0, 1),
+        ("M0", 45.0, 66.0, 1266.0, 45.0, 1),
+        ("M0", 75.0, 32.0, 1256.0, 75.0, 1),
+        ("M180", 0.0, 30.0, 1198.0, 180.0, 1),
+        ("M180", 15.0, 56.0, 1232.0, 195.0, 1),
+        ("M180", 30.0, 66.0, 1254.0, 210.0, 1),
+        ("M180", 45.0, 66.0, 1266.0, 225.0, 1),
+        ("M180", 75.0, 32.0, 1256.0, 255.0, 1),
+        ("M270", 0.0, -2.0, 1230.0, 90.0, 1),
+        ("M270", 15.0, 32.0, 1256.0, 105.0, 1),
+        ("M270", 30.0, 54.0, 1266.0, 120.0, 1),
+        ("M270", 45.0, 66.0, 1266.0, 135.0, 1),
+        ("M270", 75.0, 56.0, 1232.0, 165.0, 1),
+        ("M90", 0.0, -2.0, 1230.0, 270.0, 1),
+        ("M90", 15.0, 32.0, 1256.0, 285.0, 1),
+        ("M90", 30.0, 54.0, 1266.0, 300.0, 1),
+        ("M90", 45.0, 66.0, 1266.0, 315.0, 1),
+        ("M90", 75.0, 56.0, 1232.0, 345.0, 1),
+        ("R0", 0.0, 30.0, 1198.0, 0.0, 0),
+        ("R0", 15.0, 56.0, 1232.0, 345.0, 0),
+        ("R0", 30.0, 66.0, 1254.0, 330.0, 0),
+        ("R0", 45.0, 66.0, 1266.0, 315.0, 0),
+        ("R0", 75.0, 32.0, 1256.0, 285.0, 0),
+        ("R180", 0.0, 30.0, 1198.0, 180.0, 0),
+        ("R180", 15.0, 56.0, 1232.0, 165.0, 0),
+        ("R180", 30.0, 66.0, 1254.0, 150.0, 0),
+        ("R180", 45.0, 66.0, 1266.0, 135.0, 0),
+        ("R180", 75.0, 32.0, 1256.0, 105.0, 0),
+        ("R270", 0.0, -2.0, 1230.0, 90.0, 0),
+        ("R270", 15.0, 32.0, 1256.0, 75.0, 0),
+        ("R270", 30.0, 54.0, 1266.0, 60.0, 0),
+        ("R270", 45.0, 66.0, 1266.0, 45.0, 0),
+        ("R270", 75.0, 56.0, 1232.0, 15.0, 0),
+        ("R90", 0.0, -2.0, 1230.0, 270.0, 0),
+        ("R90", 15.0, 32.0, 1256.0, 255.0, 0),
+        ("R90", 30.0, 54.0, 1266.0, 240.0, 0),
+        ("R90", 45.0, 66.0, 1266.0, 225.0, 0),
+        ("R90", 75.0, 56.0, 1232.0, 195.0, 0),
+        ];
+        assert_eq!(table.len(), 40);
+        for &(sym, theta, cx0, cz0, ang0, mir0) in table {
+            let (cx, cz, ang, mir) = match_to_render_query(sym, theta, 1300, 1000, 1024.0).unwrap();
+            assert!((cx - cx0).abs() < 1e-9, "{sym} {theta}: cx {cx} vs {cx0}");
+            assert!((cz - cz0).abs() < 1e-9, "{sym} {theta}: cz {cz} vs {cz0}");
+            assert!((ang - ang0).abs() < 1e-9, "{sym} {theta}: ang {ang} vs {ang0}");
+            assert_eq!(mir, mir0, "{sym} {theta}: mirror");
+        }
     }
 }

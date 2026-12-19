@@ -74,8 +74,6 @@ Render plain `match-video` output (polarity Viterbi smoothing, true-sampled biom
 ```bash
 ./target/release/badapple-mc render --matches ../out/matches.json --out ../out/badapple.mp4
 ```
-*(The earlier Python scripts `scripts/merge_matches.py`, `scripts/smooth_matches.py`, and
-`scripts/render_video.py` are kept as a parity reference until removed.)*
 
 Stack a `1x1` exact-frame video with `2x2` and `4x4` mosaic videos into a single labeled
 comparison video (`1280×1280`, H.264 CRF 20, optional audio stream copy and duration cap):

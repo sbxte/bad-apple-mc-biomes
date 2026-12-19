@@ -96,7 +96,7 @@ struct SplitMatchEntry {
     tiles: Vec<SplitTileIn>,
 }
 
-/// 2-state polarity Viterbi matching `viterbi_polarity` in `scripts/render_video.py`.
+/// 2-state polarity Viterbi: minimize total mismatch plus `switch_penalty` (pp) per polarity flip.
 fn viterbi_polarity(pos_neg_costs: &[(f64, f64)], switch_penalty: f64) -> Vec<i32> {
     let n = pos_neg_costs.len();
     let mut dp = vec![[0.0f64; 2]; n];
