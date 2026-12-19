@@ -45,7 +45,7 @@ E-mail: sbxte0@gmail.com, 00000000@std.stei.itb.ac.id}
 \thispagestyle{plain}
 
 \begin{abstract}
-Playing the black-and-white shadow-art video \textit{Bad Apple!!} inside Minecraft is usually done by modifying world generation. This paper leaves world generation untouched and instead searches an unmodified biome map (seed~1, Minecraft 1.21 via \texttt{cubiomes}) for places that already look like each of the 6,572 frames. Encoding the map and the $64\times 48$ frames as $+1$ and $-1$ turns counting mismatched pixels into a dot product, so a single cross-correlation scores every position at once, and the color-inverted frame comes for free. Two linear-algebra tools make the search fast: the Fast Fourier Transform, which uses complex numbers to compute all correlations together, and the singular value decomposition (SVD), which compresses all 6,572 frames into a few dozen basis images. An operation-count model predicts that SVD should win only up to a rank of about 28, yet in a Rust implementation it still beats tiled FFT at $k = 40$ (2.76~ms vs.\ 7.20~ms per frame on 12 threads, $+0.03$ percentage points of median mismatch), and the measured crossover is $k \approx 174$. The whole 6,572-frame video is matched in 191~s (\texttt{sym8} orientations). Searching arbitrary rotation angles lowers the median mismatch from 8.63\% to 6.71\% on a 40-frame subset, while circular harmonics, an alternative way to handle rotation, turn out to be a negative result.
+Playing \textit{Bad Apple!!} inside Minecraft usually requires modifying world generation. This paper leaves generation untouched and searches one unmodified biome map (seed~1, Minecraft 1.21 via \texttt{cubiomes}) for regions matching all 6,572 frames. Encoding map and $64\times 48$ frames as $+1$/$-1$ turns mismatch counting into a dot product (Section~\ref{sec:exact}), scoring every position at once and giving the color inverse for free. Two linear-algebra tools accelerate search: the Fast Fourier Transform (FFT) computes all correlations together (Section~\ref{sec:theory}-C), and the singular value decomposition (SVD) compresses all 6,572 frames into $k$ basis images (Section~\ref{sec:svd}). Operation counts predict SVD beats tiled FFT only up to rank $k \approx 28$ (Eq.~\eqref{eq:breakeven}), yet in Rust SVD still wins at $k = 40$ (2.76~ms vs.\ 7.20~ms/frame on 12 threads, $+0.03$ percentage points median loss; Table~\ref{tab:timing}), crossing at $k \approx 174$ (Fig.~\ref{fig:crossover}). All 6,572 frames match in 191~s across 8 right-angle/mirror orientations (\texttt{sym8}, Section~\ref{sec:results}). Arbitrary angles cut median mismatch from 8.63\% to 6.71\% on 40 frames (Section~\ref{sec:results}), while circular harmonics prove a negative result (Section~\ref{sec:rotation}).
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -56,24 +56,24 @@ singular value decomposition, fast Fourier transform, complex numbers, cross-cor
 \section{Introduction}
 \label{sec:intro}
 % ==============================================================================
-\textit{Bad Apple!!} is a 219-second black-and-white silhouette animation (6,572 frames at 30~fps)~\cite{badapple_pv} that people like to play on unusual media, because two flat colors survive almost any display. Inside Minecraft, Klinbee's \textit{Bad Apple World Preset} mod~\cite{klinbee_badapple} plays it by changing the world generator so that terrain is forced into the shape of each frame. That approach alters the game to fit the video.
+\textit{Bad Apple!!} is a 219-second black-and-white silhouette animation (6,572 frames at 30 frames per second)~\cite{badapple_pv} often ported to unusual displays because two flat colors stay legible anywhere. Inside Minecraft, Klinbee's \textit{Bad Apple World Preset} mod~\cite{klinbee_badapple} alters the world generator to force terrain into each frame's shape, changing the game to fit the video.
 
-This paper asks the opposite question: can the video be played using places that already exist in an \emph{unmodified, vanilla} Minecraft world? Using \texttt{cubiomes}~\cite{cubiomes}, the standard Overworld biome map of one fixed seed is generated and reduced to two colors (ocean versus land). For each frame, the best-matching region of this map is then searched under shifts, rotations, mirroring, and color inversion. Every matched frame ends up with a real world coordinate that any player can walk to in vanilla Minecraft.
+This paper asks the opposite: can the video play using regions already present in an \emph{unmodified, vanilla} Minecraft world? Using \texttt{cubiomes}~\cite{cubiomes}, a C library reproducing vanilla biome generation, one Overworld seed is mapped to two colors (ocean versus land). Each frame is matched to its closest map region under shifts, rotations, mirroring, and color inversion, yielding real coordinates any player can visit.
 
-Seen this way, the task is binary template matching~\cite{lewis1995}, and it is a good excuse to use three tools from this course~\cite{munir_algeo}: the dot product, which measures how well two images agree; complex numbers, which give the Fast Fourier Transform (FFT) and compute all dot products of a sliding window at once~\cite{cooley1965}; and the singular value decomposition (SVD), which compresses thousands of frames into a few basis images~\cite{eckart1936,halko2011}. The question this paper tests is when the SVD shortcut is actually faster than the exact FFT, and why the simple operation-count answer turns out to be wrong on a real computer.
+Framed as binary template matching~\cite{lewis1995}, the search combines three standard linear-algebra tools~\cite{munir_algeo}: the dot product for pixel agreement (Section~\ref{sec:theory}-A, Section~\ref{sec:exact}); complex numbers and the Fast Fourier Transform (FFT) to score all shifts at once~\cite{cooley1965} (Section~\ref{sec:theory}-B,C); and the singular value decomposition (SVD) to compress frames into a small basis~\cite{eckart1936,halko2011} (Section~\ref{sec:theory}-D, Section~\ref{sec:svd}). The central test asks when SVD beats exact FFT and why the operation-count prediction fails on real hardware (Section~\ref{sec:svd}, Section~\ref{sec:results}).
 
-A previous student paper in this course applied SVD to Minecraft terrain heightmaps for compression and smoothing~\cite{zahid2025}. This paper differs in both data and goal: it searches real vanilla biome maps, and uses SVD to compress the \emph{templates} being searched for.
+Prior work~\cite{zahid2025} applied SVD to Minecraft terrain heightmaps for compression and smoothing. Here, real vanilla biome maps are searched and SVD compresses the \emph{templates}.
 
-\textbf{Scope.} This paper compares popcount, FFT, and SVD-based search for $64\times 48$ binary frames on one seed at sea level, and reports mismatch and speed. It does not search multiple seeds or change the game.
+\textbf{Scope.} This paper compares bit-packed popcount (Section~\ref{sec:exact}), tiled FFT, and SVD search for $64\times 48$ binary frames on one seed at sea level, without modifying the game or searching multiple seeds.
 
 % ==============================================================================
 \section{Theoretical Foundations}
 \label{sec:theory}
 % ==============================================================================
 \subsection{Dot Product and Correlation}
-A vector is a list of numbers, and an image with $h$ rows and $w$ columns can be flattened into a vector of length $hw$. The dot product of two vectors $a, b \in \mathbb{R}^d$ is $\langle a, b \rangle = \sum_i a_i b_i = \|a\|\,\|b\|\cos\theta$, where $\theta$ is the angle between them~\cite{munir_algeo}. It is large when the vectors point the same way, zero when they are perpendicular, and negative when they point opposite ways, so it works as an agreement score.
+A vector is a list of $d$ numbers; an image of $h$ rows and $w$ columns (here a $48\times 64$ frame, $d = hw = 3{,}072$) flattens into $\mathbb{R}^d$. The dot product of $a, b \in \mathbb{R}^d$ is $\langle a, b \rangle = \sum_{i=1}^d a_i b_i = \|a\|\,\|b\|\cos\theta$, with Euclidean length $\|a\| = \sqrt{\sum_i a_i^2}$ and angle $\theta$ between $a$ and $b$~\cite{munir_algeo}. The dot product is large when $a$ and $b$ align, zero when perpendicular, and negative when opposite, acting as an agreement score.
 
-If both vectors contain only $+1$ and $-1$, each position where they agree adds $+1$ and each position where they differ adds $-1$. Fig.~\ref{fig:doth} draws this as a histogram of the products $h_i = x_i y_i$: green bars are agreements, red bars are disagreements, and the dot product is the sum of all bars. Section~\ref{sec:exact} builds the whole method on this fact.
+If $x, y \in \{-1, +1\}^d$, agreeing entries add $+1$ and disagreeing entries add $-1$. Fig.~\ref{fig:doth} plots $h_i = x_i y_i$ as green (agree) and red (disagree) bars whose sum is $\langle x, y\rangle$; Section~\ref{sec:exact} builds the matcher on this identity (Eq.~\eqref{eq:pm1_mism}).
 
 \begin{figure}[H]
 \centering
@@ -82,12 +82,12 @@ If both vectors contain only $+1$ and $-1$, each position where they agree adds 
 \label{fig:doth}
 \end{figure}
 
-The \emph{cross-correlation} of a large map $S \in \mathbb{R}^{H \times W}$ with a small template $F \in \mathbb{R}^{h \times w}$ slides $F$ over $S$ and takes this dot product at every offset $p = (y, x)$:
+The \emph{cross-correlation} of a map $S \in \mathbb{R}^{H \times W}$ ($H$ rows, $W$ columns) with a smaller template $F \in \mathbb{R}^{h \times w}$ slides $F$ across $S$ and takes the dot product at every valid offset $p = (y, x)$:
 \begin{equation}
-C(y, x) = \sum_{r=0}^{h-1}\sum_{c=0}^{w-1} S(y+r,\, x+c)\, F(r, c).
+C(y, x) = \sum_{r=0}^{h-1}\sum_{c=0}^{w-1} S(y+r,\, x+c)\, F(r, c),
 \label{eq:xcorr_def}
 \end{equation}
-Doing this directly for all $P = (H - h + 1)(W - w + 1)$ valid offsets costs $O(P\,hw)$ operations. Fig.~\ref{fig:overlay} shows the idea: the template is laid over the map at one offset and scored, and the same is repeated at every offset, producing one agreement value per position.
+where $(r, c)$ indexes pixels inside $F$. Evaluating Eq.~\eqref{eq:xcorr_def} directly at all $P = (H - h + 1)(W - w + 1)$ offsets where $F$ fits inside $S$ costs $O(P\,hw)$ operations. Fig.~\ref{fig:overlay} illustrates cross-correlation on a real biome crop, producing one agreement score per offset.
 
 \begin{figure*}[t]
 \centering
@@ -97,7 +97,7 @@ Doing this directly for all $P = (H - h + 1)(W - w + 1)$ valid offsets costs $O(
 \end{figure*}
 
 \subsection{Complex Numbers and Rotation}
-A complex number $z = a + bi$ with $i^2 = -1$ is a point $(a, b)$ in the plane. Its conjugate $\bar z = a - bi$ is the mirror image across the real axis. In polar form, $z = re^{i\theta} = r(\cos\theta + i\sin\theta)$ by Euler's formula. Multiplying two complex numbers multiplies their lengths and \emph{adds their angles}, so multiplying by $e^{i\alpha}$, which has length 1, rotates a point by $\alpha$ around the origin and keeps its distance (Fig.~\ref{fig:rotation}). This is used twice: in the DFT below, and for rotating sampling coordinates in Section~\ref{sec:rotation}.
+A complex number $z = a + bi$ ($i^2 = -1$) represents a plane point $(a, b)$, with conjugate $\bar z = a - bi$ reflected across the real axis~\cite{munir_algeo}. In polar form, $z = re^{i\theta} = r(\cos\theta + i\sin\theta)$ by Euler's formula, where $r = \sqrt{a^2+b^2}$ is length and $\theta$ is angle. Multiplying two complex numbers multiplies lengths and \emph{adds angles}, so multiplying by $e^{i\alpha}$ (length 1) rotates a point by angle $\alpha$ around the origin without changing its distance (Fig.~\ref{fig:rotation}). Complex rotation is used twice: in the Discrete Fourier Transform (DFT) of Section~\ref{sec:theory}-C, and for rotating map coordinates in Section~\ref{sec:rotation}.
 
 \begin{figure}[H]
 \centering
@@ -115,12 +115,12 @@ A complex number $z = a + bi$ with $i^2 = -1$ is a point $(a, b)$ in the plane. 
   \node[black!70] at (2.6,-0.28) {$u+iv$};
   \node[red!70!black,anchor=south east] at (1.6,2.45) {$e^{i\alpha}(u+iv)$};
 \end{tikzpicture}
-\caption{Multiplying by $e^{i\alpha}$ rotates every point of a sampling grid by $\alpha$ about the origin. Section~\ref{sec:rotation} uses exactly this to sample the real map along tilted rows.}
+\caption{Multiplying by $e^{i\alpha}$ rotates every point of a sampling grid by $\alpha$ about the origin. Section~\ref{sec:rotation} uses this rotation to sample the real map along tilted rows.}
 \label{fig:rotation}
 \end{figure}
 
 \subsection{From Rotation to the Fourier Transform}
-The Fourier transform is the rotation of the previous subsection, repeated. Animated and interactive introductions to the same ideas are available in~\cite{3b1b_fourier,swanson_fourier}, and the FFT trick below is animated in~\cite{reducible_fft}. Start with $N$ points spaced evenly around the unit circle, the $N$-th roots of unity $\omega^n$ with $\omega = e^{-2\pi i/N}$ (Fig.~\ref{fig:roots}). Multiplying by $\omega$ turns a point by one step of $360^\circ/N$ clockwise, so the powers $1, \omega, \omega^2, \dots$ walk once around the circle and come back to 1 after $N$ steps.
+The DFT repeats the complex rotation of Section~\ref{sec:theory}-B; visual guides appear in~\cite{3b1b_fourier,swanson_fourier,reducible_fft}. For a signal of length $N$, place $N$ evenly spaced points on the unit circle, the $N$-th roots of unity $\omega^n$ ($n = 0, \dots, N-1$) with $\omega = e^{-2\pi i/N}$ (Fig.~\ref{fig:roots}). Multiplying by $\omega$ turns a point $360^\circ/N$ clockwise, so $1, \omega, \omega^2, \dots$ return to 1 after $N$ steps.
 
 \begin{figure}[H]
 \centering
@@ -143,12 +143,12 @@ The Fourier transform is the rotation of the previous subsection, repeated. Anim
 \label{fig:roots}
 \end{figure}
 
-\textbf{The DFT as a dot product.} Take a signal $x = (x_0, \dots, x_{N-1})$. For each frequency $k$, build the vector $w_k = (\omega^{kn})_{n=0}^{N-1}$: a wave that makes $k$ full turns over the signal. The $k$-th Fourier coefficient is how much $x$ agrees with that wave,
+\textbf{The DFT as a dot product.} Take a signal $x = (x_0, \dots, x_{N-1})$. For each frequency $k \in \{0, \dots, N-1\}$, build the wave vector $w_k = (\omega^{kn})_{n=0}^{N-1}$ making $k$ full turns over $N$ samples. The $k$-th Fourier coefficient measures how much $x$ agrees with $w_k$,
 \begin{equation}
 X_k = \sum_{n=0}^{N-1} x_n\, \omega^{kn} = \langle x, \overline{w_k}\rangle,
 \label{eq:dft_def}
 \end{equation}
-the same agreement score as in the first subsection, only with complex entries. These $N$ waves are mutually perpendicular: for $k \neq l$ the sum $\sum_n \omega^{(k-l)n}$ adds up $N$ evenly spaced points on the unit circle, and such points cancel to zero, exactly like the spokes of Fig.~\ref{fig:roots}. So the DFT is a change from the usual basis to an orthogonal basis of waves, with the matrix $F_{kn} = \omega^{kn}$ satisfying $F\overline{F}^{\top} = N I$. Fig.~\ref{fig:dftwave} shows two coefficients of one signal: a wave with the right frequency lines up with the signal and gives a large sum, while another frequency alternates between agreement and disagreement and cancels out.
+the same dot product as in Section~\ref{sec:theory}-A, now with complex entries. For distinct frequencies $k \neq l$, $\sum_{n=0}^{N-1} \omega^{(k-l)n} = 0$ because the terms are evenly spaced spokes on the unit circle (Fig.~\ref{fig:roots}). Thus the $N\times N$ DFT matrix $F_{\mathrm{DFT}}$ with entries $\omega^{kn}$ satisfies $F_{\mathrm{DFT}}\overline{F_{\mathrm{DFT}}}^{\top} = N I$ ($I$ the $N\times N$ identity matrix), forming an orthogonal wave basis. Fig.~\ref{fig:dftwave} contrasts a matching frequency (large sum) against a non-matching one (canceling sum).
 
 \begin{figure}[H]
 \centering
@@ -157,12 +157,12 @@ the same agreement score as in the first subsection, only with complex entries. 
 \label{fig:dftwave}
 \end{figure}
 
-\textbf{Why sliding becomes multiplying.} Shifting a signal by $s$ steps multiplies its $k$-th wave by the unit complex number $\omega^{ks}$, that is, it \emph{rotates} the coefficient without changing its length. Sliding a template over an image therefore acts on each frequency separately, by rotation and scaling of one complex number. This is the convolution theorem~\cite{oppenheim2010}: the correlation of Eq.~\eqref{eq:xcorr_def} becomes a pointwise product in the wave basis,
+\textbf{Why sliding becomes multiplying.} Cyclically shifting $x$ by an integer $s$ multiplies $X_k$ by $\omega^{ks}$, rotating the coefficient without changing its length (Fig.~\ref{fig:dftshift}). Sliding a template over an image therefore acts on each frequency independently by one complex multiply. By the convolution theorem~\cite{oppenheim2010}, the correlation of Eq.~\eqref{eq:xcorr_def} becomes a pointwise product in the wave basis,
 \begin{equation}
 C = \mathcal{F}^{-1}\!\Bigl(\mathcal{F}(S) \cdot \overline{\mathcal{F}(F_{\mathrm{pad}})}\Bigr),
 \label{eq:conv_thm}
 \end{equation}
-where for images the 2D transform is just the 1D transform applied along every row and then along every column. Fig.~\ref{fig:dftshift} shows the shifting step for a single coefficient, and Fig.~\ref{fig:freqpipe} shows the whole computation on the actual data.
+where $\mathcal{F}$ and $\mathcal{F}^{-1}$ are the 2D DFT and its inverse (1D transforms along rows, then columns), and $F_{\mathrm{pad}}$ is $F$ zero-padded to the size of $S$. Fig.~\ref{fig:freqpipe} shows Eq.~\eqref{eq:conv_thm} on actual biome data.
 
 \begin{figure}[H]
 \centering
@@ -171,19 +171,20 @@ where for images the 2D transform is just the 1D transform applied along every r
 \label{fig:dftshift}
 \end{figure}
 
-\textbf{The FFT.} Evaluating Eq.~\eqref{eq:dft_def} for all $N$ values of $k$ is a matrix--vector product costing $N^2$ operations. The FFT~\cite{cooley1965,golub2013} removes most of it with one observation. Split $x$ into its even-indexed and odd-indexed entries, and let $E_k$ and $O_k$ be their DFTs of length $N/2$. Then
+\textbf{The FFT.} Direct evaluation of Eq.~\eqref{eq:dft_def} for all $N$ frequencies costs $N^2$ operations. For even $N$, the FFT~\cite{cooley1965,golub2013} splits $x$ into even- and odd-indexed halves with length-$N/2$ DFTs $E_k$ and $O_k$ ($k = 0,\dots,N/2-1$):
 \begin{equation}
 X_k = E_k + \omega^{k} O_k, \qquad X_{k+N/2} = E_k - \omega^{k} O_k,
 \label{eq:fft_split}
 \end{equation}
-because $\omega^{N/2} = -1$: moving $N/2$ frequencies further is a half turn, which only flips the sign (Fig.~\ref{fig:roots}). Fig.~\ref{fig:fftsplit} shows why the split is legitimate: the even-indexed samples of a wave of $N$ samples form a wave of $N/2$ samples, and the odd-indexed ones form the same wave rotated by $\omega^{k}$. One transform of size $N$ is thus two of size $N/2$ plus $N$ cheap combine steps (Fig.~\ref{fig:butterfly}b).
+since $\omega^{N/2} = -1$ is a half turn (Fig.~\ref{fig:roots}). Fig.~\ref{fig:fftsplit} shows why the parity split holds: even samples lie on a half-size wave, and odd samples lie on the same wave rotated by $\omega^k$. One size-$N$ transform thus becomes two size-$N/2$ transforms plus $N$ combine steps (Fig.~\ref{fig:butterfly}b).
 
 \begin{figure}[H]
 \centering
 \figfile{fig_fft_split.pdf}{0.8\columnwidth}
 \caption{Why the FFT can split by parity. (a) A wave with its even (red) and odd (blue) samples. (b) The even samples alone sit on a half-size wave. (c) The odd samples sit on the same half-size wave, shifted.}
 \label{fig:fftsplit}
-\end{figure} Repeating the split on each half, $\log_2 N$ times in total (Fig.~\ref{fig:butterfly}a), gives about $N\log_2 N$ operations instead of $N^2$. For a map of $P$ cells this is about $5\,P\log_2 P$ real operations, and about $2.5\,P\log_2 P$ for real-valued input since half of the spectrum is redundant.
+\end{figure}
+Repeating the split $\log_2 N$ times (Fig.~\ref{fig:butterfly}a) cuts the cost from $N^2$ to $O(N\log_2 N)$. On a 2D array of $P$ cells, a complex 2D FFT takes about $5\,P\log_2 P$ real operations, or about $2.5\,P\log_2 P$ for real-valued input (used in Section~\ref{sec:svd}, Eq.~\eqref{eq:breakeven}) because half of the spectrum is conjugate-symmetric.
 
 \begin{figure}[H]
 \centering
@@ -221,19 +222,19 @@ Any real matrix $A \in \mathbb{R}^{m \times n}$ factors as
 A = U \Sigma V^\top,
 \label{eq:svd_def}
 \end{equation}
-where $U$ and $V$ have orthonormal columns and $\Sigma \in \mathbb{R}^{m \times n}$ is rectangular diagonal with singular values $\sigma_1 \ge \sigma_2 \ge \dots \ge 0$~\cite{golub2013,munir_algeo}. Written as a sum,
+where $U$ and $V$ have orthonormal columns $u_i$ and $v_i$ (left and right singular vectors) and $\Sigma \in \mathbb{R}^{m \times n}$ is rectangular diagonal with singular values $\sigma_1 \ge \sigma_2 \ge \dots \ge 0$~\cite{golub2013,munir_algeo}. Written as a sum over $i = 1,\dots,\min(m,n)$,
 \begin{equation}
 A = \sum_i \sigma_i\, u_i v_i^\top,
 \label{eq:svd_sum}
 \end{equation}
-that is, $A$ is a stack of rank-one ``patterns'' $u_i v_i^\top$, each weighted by how important it is. Keeping only the first $k$ terms gives $A_k$. The Eckart--Young theorem~\cite{eckart1936} says $A_k$ is the best rank-$k$ approximation of $A$ in the Frobenius norm, with squared error $\sum_{i > k}\sigma_i^2$. Section~\ref{sec:svd} applies this to a matrix whose columns are video frames.
+expressing $A$ as rank-one ``patterns'' $u_i v_i^\top$ weighted by $\sigma_i$. Keeping the first $k$ terms yields $A_k$, which by the Eckart--Young theorem~\cite{eckart1936} minimizes the squared Frobenius error $\|A - A_k\|_F^2 = \sum_{r,c}(A - A_k)_{rc}^2 = \sum_{i > k}\sigma_i^2$ among all rank-$k$ matrices. In Section~\ref{sec:svd}, $A \in \mathbb{R}^{3072 \times 6572}$ stacks all 6,572 flattened frames as columns, turning $u_1,\dots,u_k$ into basis images (Fig.~\ref{fig:basis}).
 
 % ==============================================================================
 \FloatBarrier
 \section{Problem Statement and Overview}
 \label{sec:problem}
 % ==============================================================================
-\textbf{Input:} 6,572 binary frames $F \in \{-1,+1\}^{48\times 64}$ (white $= +1$) and a binary biome map $S \in \{-1,+1\}^{H\times W}$ (land $= +1$, ocean $= -1$). \textbf{Output:} for each frame, a window position $p$, a rotation angle $\alpha$, a mirror flag, and a polarity (the frame itself or its color inverse) that together minimize the fraction of mismatched pixels. A score of $0\%$ is a perfect match. Fig.~\ref{fig:overview} summarizes the pipeline.
+\textbf{Input:} 6,572 binary frames $F \in \{-1,+1\}^{48\times 64}$ (white $+1$, black $-1$) and a biome map $S \in \{-1,+1\}^{H\times W}$ of $H\times W$ cells (land $+1$, ocean $-1$; e.g., $2048^2$, Section~\ref{sec:results}). \textbf{Output:} per frame, an offset $p=(y,x)$ (Eq.~\eqref{eq:xcorr_def}, Fig.~\ref{fig:overlay}), angle $\alpha$ (Fig.~\ref{fig:rotation}), mirror flag (Section~\ref{sec:rotation}), and polarity $\pm F$ (Section~\ref{sec:exact}) minimizing mismatched pixels (Eq.~\eqref{eq:pm1_mism} over $hw$; $0\%$ is exact; Fig.~\ref{fig:overview}).
 
 \begin{figure}[t]
 \centering
