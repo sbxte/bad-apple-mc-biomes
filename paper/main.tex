@@ -234,7 +234,7 @@ expressing $A$ as rank-one ``patterns'' $u_i v_i^\top$ weighted by $\sigma_i$. K
 \section{Problem Statement and Overview}
 \label{sec:problem}
 % ==============================================================================
-\textbf{Input:} 6,572 binary frames $F \in \{-1,+1\}^{48\times 64}$ (white $+1$, black $-1$) and a biome map $S \in \{-1,+1\}^{H\times W}$ of $H\times W$ cells (land $+1$, ocean $-1$; e.g., $2048^2$, Section~\ref{sec:results}). \textbf{Output:} per frame, an offset $p=(y,x)$ (Eq.~\eqref{eq:xcorr_def}, Fig.~\ref{fig:overlay}), angle $\alpha$ (Fig.~\ref{fig:rotation}), mirror flag (Section~\ref{sec:rotation}), and polarity $\pm F$ (Section~\ref{sec:exact}) minimizing mismatched pixels (Eq.~\eqref{eq:pm1_mism} over $hw$; $0\%$ is exact; Fig.~\ref{fig:overview}).
+\textbf{Input:} 6,572 binary frames $F \in \{-1,+1\}^{48\times 64}$ (white $+1$, black $-1$) and a biome map $S \in \{-1,+1\}^{H\times W}$ of $H\times W$ cells (land $+1$, ocean $-1$; e.g., $2048^2$, Section~\ref{sec:results}). \textbf{Output:} per frame, an offset $p=(y,x)$ (Eq.~\eqref{eq:xcorr_def}, Fig.~\ref{fig:overlay}), angle $\alpha$ (Fig.~\ref{fig:rotation}), mirror flag (the 8 right-angle rotations with or without a mirror are called \texttt{sym8}, Section~\ref{sec:rotation}), and polarity $\pm F$ (the frame or its color inverse, Section~\ref{sec:exact}) minimizing mismatched pixels (Eq.~\eqref{eq:pm1_mism} over $hw$; $0\%$ is exact; Fig.~\ref{fig:overview}).
 
 \begin{figure}[t]
 \centering
@@ -342,14 +342,14 @@ Eq.~\eqref{eq:conv_thm} of Section~\ref{sec:theory}-C turns the correlation of E
 \begin{figure*}[t]
 \centering
 \figfile{fig_freq_pipeline.pdf}{\textwidth}
-\caption{The same computation in the frequency domain. The map and the zero-padded frame are transformed, multiplied pointwise (one multiplication per frequency), and transformed back to give the correlation value of every offset at once.}
+\caption{The same computation in the frequency domain. The map and the zero-padded frame are transformed, multiplied pointwise (one multiplication per frequency), and transformed back (IFFT, the inverse FFT) to give the correlation value of every offset at once.}
 \label{fig:freqpipe}
 \end{figure*}
 
 
 
 \subsection{Exactness}
-For unweighted $\pm 1$ inputs, $C(p)$ is a sum of $hw = 3{,}072$ terms of $\pm 1$, hence an integer between $-3{,}072$ and $+3{,}072$. The FFT works in 32-bit floating point (\texttt{float32}, roughly seven decimal digits), so it returns $C(p)$ with a small rounding error. The largest error measured against a 64-bit brute-force computation is $3.66\times 10^{-4}$, far below $0.5$, so rounding to the nearest integer recovers $C(p)$ exactly, and Eq.~\eqref{eq:pm1_mism} then gives the exact mismatch count. This is cross-checked by an independent \emph{popcount} matcher: each $\pm 1$ row is packed into 64-bit words with one bit per pixel, the XOR of two words has a 1 exactly where the pixels differ, and counting those bits (a single CPU instruction, \texttt{POPCNT}) gives the mismatch count directly.
+For unweighted $\pm 1$ inputs, $C(p)$ is a sum of $hw = 3{,}072$ terms of $\pm 1$, hence an integer between $-3{,}072$ and $+3{,}072$. The FFT works in 32-bit floating point (\texttt{float32}, roughly seven decimal digits), so it returns $C(p)$ with a small rounding error. The largest error measured against a 64-bit brute-force computation is $3.66\times 10^{-4}$, far below $0.5$, so rounding to the nearest integer recovers $C(p)$ exactly, and Eq.~\eqref{eq:pm1_mism} then gives the exact mismatch count. This is cross-checked by an independent \emph{popcount} matcher: each $\pm 1$ row is packed into 64-bit words with one bit per pixel, the XOR (exclusive or) of two words has a 1 exactly where the pixels differ, and counting those bits (a single CPU instruction, \texttt{POPCNT}) gives the mismatch count directly.
 
 % ==============================================================================
 \section{SVD-Compressed Template Matching}
@@ -454,7 +454,7 @@ Matrix multiplication reuses each loaded number many times inside fast cache, so
 \label{sec:results}
 % ==============================================================================
 \subsection{Setup}
-The matcher is written in Rust~\cite{matsakis2014} with native CPU vector instructions (AVX2 and FMA) and \texttt{POPCNT}, \texttt{realfft}~\cite{realfft} and \texttt{rustfft}~\cite{rustfft} for the 2D real FFTs, \texttt{faer}~\cite{faer} for matrix products, QR, and SVD, and \texttt{rayon}~\cite{rayon} for parallelism; videos are encoded with \texttt{ffmpeg}~\cite{ffmpeg}. Fourteen automated tests check FFT round trips, exact agreement between naive correlation, rounded FFT, and popcount, rotation identities, SVD orthonormality, and full-rank SVD against exact FFT. The baseline, timing, crossover, rotation, split, and video results all come from this Rust code. Results marked ``separate experiment'' (circular harmonics and the random-map comparison) come from earlier throwaway code that is not in the repository.
+The matcher is written in Rust~\cite{matsakis2014} with native CPU vector instructions (AVX2 and FMA) and \texttt{POPCNT}, \texttt{realfft}~\cite{realfft} and \texttt{rustfft}~\cite{rustfft} for the 2D real FFTs, \texttt{faer}~\cite{faer} for matrix products, QR, and SVD, and \texttt{rayon}~\cite{rayon} for parallelism; videos are encoded with \texttt{ffmpeg}~\cite{ffmpeg}. Fourteen automated tests check FFT round trips, exact agreement of naive, FFT, and popcount correlation, rotation identities, and SVD orthonormality. The baseline, timing, crossover, rotation, split, and video results all come from this Rust code. Results marked ``separate experiment'' (circular harmonics and the random-map comparison) come from earlier throwaway code that is not in the repository.
 
 All runs use an Intel Core i7-1355U (2 performance and 8 efficiency cores, 12 threads). A frozen evaluation set of 200 frames is sampled evenly from the 6,390 non-trivial frames (114 all-black and 68 all-white frames skipped). Maps are generated by \texttt{cubiomes}~\cite{cubiomes} with \texttt{seed = 1} for Minecraft 1.21 and sampled at sea level. The scale \texttt{1:4} means one map cell covers $4\times 4$ blocks (the finest resolution at which Minecraft stores biomes), \texttt{1:16} and \texttt{1:64} are coarser, and sea level is \texttt{y = 15} in the $1{:}4$ vertical units. Frames are downscaled to $64\times 48$ with area averaging and thresholded at gray level 128. In the \texttt{ocean} split, every ocean biome (ocean, deep, frozen, cold, lukewarm, and warm variants) is $-1$ and all other biomes, including rivers, are $+1$. \emph{Mismatch} is the percentage of pixels that differ, $100\cdot\mathrm{mismatches}/(hw)$ from Eq.~\eqref{eq:pm1_mism}; \emph{median} and \emph{mean} are taken over the 200 frames, \emph{p90} is the 90th percentile (the mismatch that 90\% of frames stay below), and \emph{pp} means percentage points. Scale and split choices were made on the same 200 frames used for reporting, with no held-out set, so rankings rather than absolute percentages are the finding.
 
@@ -498,7 +498,7 @@ On a 40-frame evenly spaced subset ($2048^2$, \texttt{1:4}, \texttt{ocean}), fin
 
 Are real biome maps easier to match than random maps with the same blob sizes? A separate experiment on the same 200 frames (5 paired trials) compared real Minecraft (8.71\% median, SVD $k = 40$) with two random stand-ins: noise whose Fourier amplitudes are those of the real map but whose phases are random, which keeps the blob size but destroys real shapes, and blurred white noise. Real Minecraft won by $+1.27$~pp over the first (95\% confidence interval $[+1.11,+1.43]$, better on 87.5\% of frames) and by $+1.19$~pp over the second ($[+1.00,+1.38]$, 80.5\%). Real maps are somewhat easier, but not dramatically.
 
-The second column of Fig.~\ref{fig:splitex} shows exact matches chosen at fixed percentiles, rendered by true coordinate rotation. True-sampled mismatches of the $5^\circ$ sweep range from 1.9\% (10th percentile) to 20.5\% (worst frame) and agree with the \texttt{1:4} sweep scores within about 1 percentage point. Silhouettes are clearly recognizable up to roughly 11\%, become blobby near 14\%, and are only loosely suggested at 20\%.
+The second column of Fig.~\ref{fig:splitex} shows exact matches chosen at fixed percentiles, rendered by true coordinate rotation. True-sampled mismatches of the $5^\circ$ sweep range from 1.9\% (10th percentile) to 20.5\% (worst frame) and agree with the \texttt{1:4} sweep scores within about 1 percentage point. Silhouettes are recognizable up to about 11\% and only loosely suggested at 20\%.
 
 
 
@@ -509,8 +509,8 @@ The exact-frame search of Section~\ref{sec:exact} answers ``does this frame exis
 
 \begin{figure*}[!t]
 \centering
-\figfile{fig_split_examples.png}{0.58\textwidth}
-\caption{Three frames (30th, 50th, and 70th percentile) as the original, the exact $1\times 1$ match, a $2\times 2$ mosaic, and a $4\times 4$ mosaic, with the matcher's mismatch on the binary map.}
+\figfile{fig_split_examples.png}{0.5\textwidth}
+\caption{Three frames (30th, 50th, 70th percentile): original, exact $1\times 1$ match, $2\times 2$ mosaic, $4\times 4$ mosaic, with the matcher's mismatch.}
 \label{fig:splitex}
 \end{figure*}
 
