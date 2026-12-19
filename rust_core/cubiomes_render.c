@@ -9,6 +9,9 @@
 // Usage:
 //   cubiomes_render sample <mc_ver|NEWEST> <seed> <cx> <cz> <angle_deg> \
 //                          <scale> <mirror> <out_w> <out_h> <out_ids.bin>
+//   cubiomes_render batch  <mc_ver|NEWEST> <seed> <out_w> <out_h>
+//                          (reads "cx cz angle_deg scale mirror" lines from stdin,
+//                           writes out_w*out_h uint8 biome IDs per frame to stdout)
 //   cubiomes_render bench  <mc_ver|NEWEST> <seed> <n_frames> <out_w> <out_h>
 
 #include <math.h>
@@ -141,14 +144,55 @@ static int run_bench(char **argv) {
     return 0;
 }
 
+static int run_batch(char **argv) {
+    int mc = (strcmp(argv[2], "NEWEST") == 0) ? MC_NEWEST : str2mc(argv[2]);
+    if (mc < 0) {
+        fprintf(stderr, "error: unrecognized Minecraft version '%s'\n", argv[2]);
+        return 1;
+    }
+
+    uint64_t seed = (uint64_t)strtoll(argv[3], NULL, 10);
+    int out_w = atoi(argv[4]);
+    int out_h = atoi(argv[5]);
+
+    Generator g;
+    setupGenerator(&g, mc, 0);
+    applySeed(&g, DIM_OVERWORLD, seed);
+
+    size_t n = (size_t)out_w * (size_t)out_h;
+    unsigned char *buf = (unsigned char *)malloc(n);
+    if (!buf) {
+        fprintf(stderr, "error: failed to allocate output buffer\n");
+        return 2;
+    }
+
+    double cx, cz, angle_deg, scale;
+    int mirror;
+    while (scanf("%lf %lf %lf %lf %d", &cx, &cz, &angle_deg, &scale, &mirror) == 5) {
+        sample_rotated_grid(&g, cx, cz, angle_deg, scale, mirror, out_w, out_h, buf);
+        if (fwrite(buf, 1, n, stdout) != n) {
+            break;
+        }
+        fflush(stdout);
+    }
+
+    fflush(stdout);
+    free(buf);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: %s sample|bench ...\n", argv[0]);
+        fprintf(stderr, "usage: %s sample|batch|bench ...\n", argv[0]);
         return 1;
     }
 
     if (strcmp(argv[1], "sample") == 0 && argc >= 12) {
         return run_sample(argv);
+    }
+
+    if (strcmp(argv[1], "batch") == 0 && argc >= 6) {
+        return run_batch(argv);
     }
 
     if (strcmp(argv[1], "bench") == 0 && argc >= 7) {
