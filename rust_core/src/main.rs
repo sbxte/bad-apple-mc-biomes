@@ -98,6 +98,12 @@ enum Cmd {
         threads: usize,
         #[arg(long)]
         out_json: PathBuf,
+        #[arg(long, num_args = 2, value_names = ["R", "C"], default_values_t = [1usize, 1usize])]
+        split: Vec<usize>,
+        #[arg(long, default_value_t = false)]
+        eval_only: bool,
+        #[arg(long, default_value = "../data/eval_frames.json")]
+        eval_json: PathBuf,
     },
     SweepVideo {
         #[arg(long, default_value = "../data/maps/ids_NEWEST_seed1_s4_n2048.npy")]
@@ -138,6 +144,21 @@ struct VideoFrameMatch {
     frame: usize,
     pos: PolChoice,
     neg: PolChoice,
+}
+
+#[derive(Serialize)]
+struct SplitTileMatch {
+    r: usize,
+    c: usize,
+    pos: PolChoice,
+    neg: PolChoice,
+}
+
+#[derive(Serialize)]
+struct SplitVideoFrameMatch {
+    frame: usize,
+    split: [usize; 2],
+    tiles: Vec<SplitTileMatch>,
 }
 
 #[derive(Serialize)]
@@ -936,6 +957,198 @@ fn run_match_video(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn run_match_video_split(
+    map: PathBuf,
+    frames: PathBuf,
+    k: usize,
+    batch: usize,
+    threads: usize,
+    out_json: PathBuf,
+    split_r: usize,
+    split_c: usize,
+    eval_only: bool,
+    eval_json: PathBuf,
+) -> Result<()> {
+    anyhow::ensure!(split_r >= 1 && split_c >= 1, "split dims must be >= 1");
+    anyhow::ensure!(
+        48 % split_r == 0 && 64 % split_c == 0,
+        "48 must be divisible by R ({split_r}) and 64 by C ({split_c})"
+    );
+
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+        .ok();
+    let par = if threads <= 1 {
+        Par::Seq
+    } else {
+        Par::rayon(threads)
+    };
+
+    let t_all = Instant::now();
+    let s = io::binarize_ids(&io::load_biome_ids(&map)?, "ocean")?;
+    let all_f = io::load_frames_pm1(&frames, 128)?;
+
+    let frame_indices: Vec<usize> = if eval_only {
+        io::load_eval_meta(&eval_json)?.eval_indices
+    } else {
+        (0..all_f.dim().0).collect()
+    };
+    let sel_f = if eval_only {
+        io::select_frames(&all_f, &frame_indices)
+    } else {
+        all_f
+    };
+
+    let (n_frames, h, w) = sel_f.dim();
+    anyhow::ensure!(h == 48 && w == 64, "expected 48x64 frames, got {h}x{w}");
+    let th = h / split_r;
+    let tw = w / split_c;
+    let tile_hw = (th * tw) as f64;
+    let n_per_frame = split_r * split_c;
+    let n_tiles = n_frames * n_per_frame;
+
+    // Stack all N * R * C tiles as (n_tiles, th, tw)
+    let mut all_tiles = Array3::<f32>::zeros((n_tiles, th, tw));
+    for fi in 0..n_frames {
+        for r in 0..split_r {
+            for c in 0..split_c {
+                let tid = fi * n_per_frame + r * split_c + c;
+                let r0 = r * th;
+                let c0 = c * tw;
+                all_tiles
+                    .slice_mut(s![tid, .., ..])
+                    .assign(&sel_f.slice(s![fi, r0..r0 + th, c0..c0 + tw]));
+            }
+        }
+    }
+
+    let k_eff = k.min(th * tw).min(n_tiles);
+    let mut best_pos: Vec<PolChoice> = vec![
+        PolChoice {
+            mism_pct: 100.0,
+            sym: String::new(),
+            y: 0,
+            x: 0,
+        };
+        n_tiles
+    ];
+    let mut best_neg = best_pos.clone();
+
+    for sym in rotate::ALL8 {
+        let t_sym = Instant::now();
+        let rot_t = rotate::apply_sym_batch(&all_tiles, sym);
+        let full_basis = svd::build_svd_basis(&rot_t, k_eff, 42, par);
+        let sym_name = format!("{sym:?}");
+
+        let mut start = 0;
+        while start < n_tiles {
+            let end = (start + batch).min(n_tiles);
+            let idx: Vec<usize> = (start..end).collect();
+            let sub_t = rot_t.slice(s![start..end, .., ..]).to_owned();
+            let sub_basis = slice_basis_ref(&full_basis, &idx);
+
+            let (res, _) =
+                svd::svd_search_and_rescore(&s, &sub_t, &sub_basis, k_eff, 50, 512, 8, true, par);
+            let mn = res.mism_neg.as_ref().unwrap();
+            let yn = res.y_neg.as_ref().unwrap();
+            let xn = res.x_neg.as_ref().unwrap();
+
+            for local in 0..(end - start) {
+                let gi = start + local;
+                let mp_pct = 100.0 * res.mism_pos[local] / tile_hw;
+                if mp_pct < best_pos[gi].mism_pct {
+                    best_pos[gi] = PolChoice {
+                        mism_pct: mp_pct,
+                        sym: sym_name.clone(),
+                        y: res.y_pos[local],
+                        x: res.x_pos[local],
+                    };
+                }
+
+                let mn_pct = 100.0 * mn[local] / tile_hw;
+                if mn_pct < best_neg[gi].mism_pct {
+                    best_neg[gi] = PolChoice {
+                        mism_pct: mn_pct,
+                        sym: sym_name.clone(),
+                        y: yn[local],
+                        x: xn[local],
+                    };
+                }
+            }
+
+            start = end;
+        }
+
+        eprintln!(
+            "  split {split_r}x{split_c} sym {:>4}: done in {:.2} s",
+            sym_name,
+            t_sym.elapsed().as_secs_f64()
+        );
+    }
+
+    // Frame-level mismatch: shared polarity per frame = argmin of summed tile mismatch
+    let mut frame_misms = Vec::with_capacity(n_frames);
+    for fi in 0..n_frames {
+        let base = fi * n_per_frame;
+        let sum_pos: f64 = (0..n_per_frame).map(|t| best_pos[base + t].mism_pct).sum();
+        let sum_neg: f64 = (0..n_per_frame).map(|t| best_neg[base + t].mism_pct).sum();
+        frame_misms.push(sum_pos.min(sum_neg) / n_per_frame as f64);
+    }
+    let med = median(frame_misms.clone());
+    let p90 = percentile(frame_misms.clone(), 90.0);
+    let mean = frame_misms.iter().sum::<f64>() / n_frames as f64;
+
+    if let Some(parent) = out_json.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+
+    if split_r == 1 && split_c == 1 {
+        let out: Vec<VideoFrameMatch> = (0..n_frames)
+            .map(|fi| VideoFrameMatch {
+                frame: frame_indices[fi],
+                pos: best_pos[fi].clone(),
+                neg: best_neg[fi].clone(),
+            })
+            .collect();
+        std::fs::write(&out_json, serde_json::to_string(&out)?)?;
+    } else {
+        let out: Vec<SplitVideoFrameMatch> = (0..n_frames)
+            .map(|fi| {
+                let base = fi * n_per_frame;
+                let mut tiles = Vec::with_capacity(n_per_frame);
+                for r in 0..split_r {
+                    for c in 0..split_c {
+                        let tid = base + r * split_c + c;
+                        tiles.push(SplitTileMatch {
+                            r,
+                            c,
+                            pos: best_pos[tid].clone(),
+                            neg: best_neg[tid].clone(),
+                        });
+                    }
+                }
+                SplitVideoFrameMatch {
+                    frame: frame_indices[fi],
+                    split: [split_r, split_c],
+                    tiles,
+                }
+            })
+            .collect();
+        std::fs::write(&out_json, serde_json::to_string(&out)?)?;
+    }
+
+    println!(
+        "Matched {n_frames} frames (split={split_r}x{split_c}, tile={th}x{tw}, SVD k={k_eff}, sym8+flip, {threads}T) in {:.1} s | median={med:.2}%, p90={p90:.2}%, mean={mean:.2}%",
+        t_all.elapsed().as_secs_f64()
+    );
+
+    Ok(())
+}
+
 fn slice_basis_ref(full: &svd::SvdBasis, idx: &[usize]) -> svd::SvdBasis {
     let sub_coef = faer::Mat::<f32>::from_fn(idx.len(), full.k, |i, j| full.coef[(idx[i], j)]);
 
@@ -1031,7 +1244,19 @@ fn main() -> Result<()> {
             batch,
             threads,
             out_json,
-        } => run_match_video(map, frames, k, batch, threads, out_json),
+            split,
+            eval_only,
+            eval_json,
+        } => {
+            let (sr, sc) = (split[0], split[1]);
+            if sr == 1 && sc == 1 && !eval_only {
+                run_match_video(map, frames, k, batch, threads, out_json)
+            } else {
+                run_match_video_split(
+                    map, frames, k, batch, threads, out_json, sr, sc, eval_only, eval_json,
+                )
+            }
+        }
         Cmd::SweepVideo {
             map,
             frames,
