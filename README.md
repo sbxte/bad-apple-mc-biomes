@@ -60,6 +60,15 @@ python3 scripts/smooth_matches.py --matches out/merged.json --out out/path.json 
 python3 scripts/render_video.py --path out/path.json --out out/badapple_smooth.mp4
 ```
 
+Mosaic variant: split every frame into R x C tiles and match each tile independently
+(SVD, `sym8` + flip). `--split 1 1` is the exact-frame search; anything else is a
+mosaic of exact sub-frames and the rendered video says so in its bar:
+```bash
+./target/release/badapple-mc match-video --split 2 2 --eval-only --k 20 --out-json ../out/split22.json  # 200 frozen frames
+./target/release/badapple-mc match-video --split 4 4 --k 20 --batch 1024 --out-json ../out/split44.json  # full video
+python3 scripts/render_video.py --split-matches out/split44.json --grid --out out/badapple_mosaic_4x4.mp4
+```
+
 Render the matched frames into a side-by-side video (polarity Viterbi smoothing,
 true-sampled biomes via `cubiomes_render batch`, H.264 via `ffmpeg`):
 ```bash
