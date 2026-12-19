@@ -114,6 +114,8 @@ enum Cmd {
         batch: usize,
         #[arg(long, default_value_t = 64)]
         cands: usize,
+        #[arg(long, default_value_t = 8)]
+        ckpt_every: usize,
         #[arg(long, default_value_t = 12)]
         threads: usize,
         #[arg(long)]
@@ -494,6 +496,7 @@ fn run_sweep_video(
     step_deg: usize,
     batch: usize,
     cands_k: usize,
+    ckpt_every: usize,
     threads: usize,
     out_json: PathBuf,
     resume: bool,
@@ -501,6 +504,7 @@ fn run_sweep_video(
     anyhow::ensure!(step_deg > 0, "step_deg must be > 0");
     anyhow::ensure!(batch > 0, "batch must be > 0");
     anyhow::ensure!(cands_k >= 2, "cands must be >= 2");
+    anyhow::ensure!(ckpt_every > 0, "ckpt_every must be > 0");
 
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
@@ -540,7 +544,7 @@ fn run_sweep_video(
 
     if total_pending == 0 {
         let sorted: Vec<&SweepVideoFrameMatch> = done_map.values().collect();
-        std::fs::write(&tmp_path, serde_json::to_string_pretty(&sorted)?)?;
+        std::fs::write(&tmp_path, serde_json::to_string(&sorted)?)?;
         std::fs::rename(&tmp_path, &out_json)?;
         println!(
             "frames {start}..{end} already complete ({} total)",
@@ -551,6 +555,7 @@ fn run_sweep_video(
 
     let t_start = Instant::now();
     let mut processed = 0usize;
+    let mut batches_done = 0usize;
 
     for chunk in pending.chunks(batch) {
         let t_batch = Instant::now();
@@ -703,11 +708,15 @@ fn run_sweep_video(
             );
         }
 
-        let sorted: Vec<&SweepVideoFrameMatch> = done_map.values().collect();
-        std::fs::write(&tmp_path, serde_json::to_string_pretty(&sorted)?)?;
-        std::fs::rename(&tmp_path, &out_json)?;
-
         processed += n;
+        batches_done += 1;
+        let is_final = processed == total_pending;
+        if batches_done % ckpt_every == 0 || is_final {
+            let sorted: Vec<&SweepVideoFrameMatch> = done_map.values().collect();
+            std::fs::write(&tmp_path, serde_json::to_string(&sorted)?)?;
+            std::fs::rename(&tmp_path, &out_json)?;
+        }
+
         let batch_ms = t_batch.elapsed().as_secs_f64() / n as f64 * 1e3;
         let avg_sec_per_f = t_start.elapsed().as_secs_f64() / processed as f64;
         let eta_sec = avg_sec_per_f * (total_pending - processed) as f64;
@@ -1031,11 +1040,12 @@ fn main() -> Result<()> {
             step_deg,
             batch,
             cands,
+            ckpt_every,
             threads,
             out_json,
             resume,
         } => run_sweep_video(
-            map, frames, start, end, step_deg, batch, cands, threads, out_json, resume,
+            map, frames, start, end, step_deg, batch, cands, ckpt_every, threads, out_json, resume,
         ),
     }
 }
