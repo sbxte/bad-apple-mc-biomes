@@ -479,11 +479,22 @@ def make_fig_freq_pipeline():
     axes[3].imshow(spec_F, cmap="magma", interpolation="nearest")
     axes[4].imshow(spec_P, cmap="magma", interpolation="nearest")
 
-    vmax_c = float(np.max(np.abs(C_fft)))
-    axes[5].imshow(C_fft, cmap="RdBu_r", vmin=-vmax_c, vmax=vmax_c, interpolation="nearest")
-    max_y, max_x = np.unravel_index(int(np.argmax(C_fft[:hv, :wv])), (hv, wv))
-    circ = mpatches.Circle((max_x, max_y), radius=9, fill=False, edgecolor="#00c853", linewidth=1.6)
-    axes[5].add_patch(circ)
+    # Grey out the offsets where the frame would stick out of S (the IFFT output
+    # wraps around there), so every colored pixel is a real offset.
+    C_valid = C_fft[:hv, :wv]
+    invalid = np.ones(C_fft.shape, dtype=bool)
+    invalid[:hv, :wv] = False
+    cmap_c = plt.get_cmap("YlOrRd").copy()
+    cmap_c.set_bad("#d9d9d9")
+    axes[5].imshow(np.ma.masked_array(C_fft, mask=invalid), cmap=cmap_c,
+                   vmin=float(C_valid.min()), vmax=float(C_valid.max()), interpolation="nearest")
+    max_y, max_x = np.unravel_index(int(np.argmax(C_valid)), (hv, wv))
+    green = "#00a040"
+    axes[5].add_patch(mpatches.Circle((max_x, max_y), radius=6, fill=False, edgecolor=green, linewidth=1.6))
+    # The same offset in S: the frame's footprint, whose top-left corner is the circle's position.
+    axes[0].add_patch(mpatches.Rectangle((max_x - 0.5, max_y - 0.5), w, h, fill=False,
+                                         edgecolor=green, linewidth=0.9))
+    axes[0].plot([max_x], [max_y], marker="o", ms=2.6, mfc=green, mec="none")
 
     symbols = [
         "$S$",
@@ -499,7 +510,7 @@ def make_fig_freq_pipeline():
         "",
         "",
         "pointwise: one multiply\nper frequency",
-        "one value per\nposition",
+        "one value per offset\n(gray: frame leaves S)",
     ]
 
     for i, ax in enumerate(axes):

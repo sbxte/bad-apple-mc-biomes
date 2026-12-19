@@ -344,7 +344,7 @@ Eq.~\eqref{eq:conv_thm} of Section~\ref{sec:theory}-C turns the correlation of E
 \begin{figure*}[t]
 \centering
 \figfile{fig_freq_pipeline.pdf}{\textwidth}
-\caption{The same computation in the frequency domain. The map and the zero-padded frame are transformed, multiplied pointwise (one multiplication per frequency), and transformed back (IFFT, the inverse FFT) to give the correlation value of every offset at once.}
+\caption{The same computation in the frequency domain. The map and the zero-padded frame are transformed, multiplied pointwise (one multiplication per frequency), and transformed back (IFFT, the inverse FFT) to give the correlation value of every offset at once. The green circle marks the highest value of $C$, an offset given by the frame's top-left corner; the green box in $S$ is the frame placed there. Gray offsets would push the frame outside $S$.}
 \label{fig:freqpipe}
 \end{figure*}
 
