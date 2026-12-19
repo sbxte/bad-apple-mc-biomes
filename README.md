@@ -42,6 +42,25 @@ cargo build --release
 
 # Full k x P break-even timing sweep
 ./target/release/badapple-mc breakeven --threads 12 --n-frames 100
+
+# Full dense thin SVD vs randomized SVD timing (3072 x 6572 frame matrix)
+./target/release/badapple-mc full-svd --k 40 --threads 12
+
+# Match every frame (SVD k=20, sym8 + flip); writes per-frame matches as JSON
+./target/release/badapple-mc match-video --k 20 --batch 512 --threads 12 --out-json ../out/matches.json
+```
+
+Render the matched frames into a side-by-side video (polarity Viterbi smoothing,
+true-sampled biomes via `cubiomes_render batch`, H.264 via `ffmpeg`):
+```bash
+python3 scripts/render_video.py --matches out/matches.json --out out/badapple.mp4
+```
+Python scripts need `numpy`, `pillow` (video), `matplotlib` (figures), and `ffmpeg` on `PATH`.
+
+Regenerate the paper figures (all vector PDFs under `paper/figures/`):
+```bash
+python3 scripts/make_paper_figures.py     # result figures
+python3 scripts/make_concept_figures.py   # SVD basis, spectrum, reconstruction, crossover
 ```
 
 ## Build the Paper
