@@ -56,7 +56,7 @@ singular value decomposition, fast Fourier transform, complex numbers, cross-cor
 \section{Introduction}
 \label{sec:intro}
 % ==============================================================================
-\textit{Bad Apple!!} is a 219-second black-and-white silhouette animation (6,572 frames at 30~fps) that people like to play on unusual media, because two flat colors survive almost any display. Inside Minecraft, Klinbee's \textit{Bad Apple World Preset} mod~\cite{klinbee_badapple} plays it by changing the world generator so that terrain is forced into the shape of each frame. That approach alters the game to fit the video.
+\textit{Bad Apple!!} is a 219-second black-and-white silhouette animation (6,572 frames at 30~fps)~\cite{badapple_pv} that people like to play on unusual media, because two flat colors survive almost any display. Inside Minecraft, Klinbee's \textit{Bad Apple World Preset} mod~\cite{klinbee_badapple} plays it by changing the world generator so that terrain is forced into the shape of each frame. That approach alters the game to fit the video.
 
 This paper asks the opposite question: can the video be played using places that already exist in an \emph{unmodified, vanilla} Minecraft world? Using \texttt{cubiomes}~\cite{cubiomes}, the standard Overworld biome map of one fixed seed is generated and reduced to two colors (ocean versus land). For each frame, the best-matching region of this map is then searched under shifts, rotations, mirroring, and color inversion. Every matched frame ends up with a real world coordinate that any player can walk to in vanilla Minecraft.
 
