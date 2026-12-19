@@ -87,7 +87,7 @@ The \emph{cross-correlation} of a map $S \in \mathbb{R}^{H \times W}$ ($H$ rows,
 C(y, x) = \sum_{r=0}^{h-1}\sum_{c=0}^{w-1} S(y+r,\, x+c)\, F(r, c),
 \label{eq:xcorr_def}
 \end{equation}
-where $(r, c)$ indexes pixels inside $F$. Evaluating Eq.~\eqref{eq:xcorr_def} directly at all $P = (H - h + 1)(W - w + 1)$ offsets where $F$ fits inside $S$ costs $O(P\,hw)$ operations. Fig.~\ref{fig:overlay} illustrates cross-correlation on a real biome crop, producing one agreement score per offset.
+where $(r, c)$ indexes pixels inside $F$. Image processing knows this sliding weighted sum as \emph{kernel convolution}: blurring a photo slides a small kernel (for example a $3\times 3$ grid of equal weights) over it and replaces each pixel by the weighted sum of its neighbors~\cite{gonzalez2018}. Convolution flips the kernel before sliding and correlation does not, which makes no difference for a symmetric blur kernel. Evaluating Eq.~\eqref{eq:xcorr_def} directly at all $P = (H - h + 1)(W - w + 1)$ offsets where $F$ fits inside $S$ costs $O(P\,hw)$ operations. Fig.~\ref{fig:overlay} illustrates cross-correlation on a real biome crop, producing one agreement score per offset.
 
 \begin{figure*}[t]
 \centering
@@ -157,7 +157,7 @@ the same dot product as in Section~\ref{sec:theory}-A, now with complex entries.
 \label{fig:dftwave}
 \end{figure}
 
-\textbf{Why sliding becomes multiplying.} Cyclically shifting $x$ by an integer $s$ multiplies $X_k$ by $\omega^{ks}$, rotating the coefficient without changing its length (Fig.~\ref{fig:dftshift}). Sliding a template over an image therefore acts on each frequency independently by one complex multiply. By the convolution theorem~\cite{oppenheim2010}, the correlation of Eq.~\eqref{eq:xcorr_def} becomes a pointwise product in the wave basis,
+\textbf{Why sliding becomes multiplying.} Cyclically shifting $x$ by an integer $s$ multiplies $X_k$ by $\omega^{ks}$, rotating the coefficient without changing its length (Fig.~\ref{fig:dftshift}). Sliding a template over an image therefore acts on each frequency independently by one complex multiply. By the convolution theorem~\cite{oppenheim2010}, which is why large blur kernels are applied through the FFT in practice~\cite{smith1997}, the correlation of Eq.~\eqref{eq:xcorr_def} becomes a pointwise product in the wave basis,
 \begin{equation}
 C = \mathcal{F}^{-1}\!\Bigl(\mathcal{F}(S) \cdot \overline{\mathcal{F}(F_{\mathrm{pad}})}\Bigr),
 \label{eq:conv_thm}
