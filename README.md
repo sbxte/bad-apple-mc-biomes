@@ -74,6 +74,17 @@ true-sampled biomes via `cubiomes_render batch`, H.264 via `ffmpeg`):
 ```bash
 python3 scripts/render_video.py --matches out/matches.json --out out/badapple.mp4
 ```
+Stack a `1x1` exact-frame video with `2x2` and `4x4` mosaic videos into a single labeled
+comparison video (`1280×1280`, H.264 CRF 20, optional audio stream copy and duration cap):
+```bash
+scripts/make_comparison_video.sh \
+    out/badapple_smooth.mp4 out/badapple_mosaic_2x2.mp4 out/badapple_mosaic_4x4.mp4 \
+    out/comparison.mp4 --audio /path/to/badapple.mp4
+# Quick 10-second preview without audio:
+scripts/make_comparison_video.sh \
+    out/badapple_vanilla_2048_k20.mp4 out/badapple_mosaic_2x2.mp4 out/badapple_mosaic_4x4.mp4 \
+    out/comparison_10s.mp4 --seconds 10
+```
 Python scripts need `numpy`, `pillow` (video), `matplotlib` (figures), and `ffmpeg` on `PATH`.
 
 Regenerate the paper figures (all vector PDFs under `paper/figures/`):
