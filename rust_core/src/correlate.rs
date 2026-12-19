@@ -206,3 +206,86 @@ pub fn exact_search(
         elapsed_sec: t_start.elapsed().as_secs_f64(),
     }
 }
+
+#[derive(Debug, Clone, Copy)]
+pub struct Cand {
+    pub pol: i32,
+    pub y: usize,
+    pub x: usize,
+    pub mism: f64,
+}
+
+/// Same tiled FFT correlation as `exact_search`, but returns one best positive-polarity
+/// peak and one best negative-polarity peak per tile for every frame, each rescored with
+/// an exact dot product.
+pub fn exact_search_cands(
+    s: &Array2<f32>,
+    ts: &Array3<f32>,
+    tile: usize,
+    w_sums: Option<&[f64]>,
+) -> Vec<Vec<Cand>> {
+    let (big_h, big_w) = s.dim();
+    let (m, h, w) = ts.dim();
+    let hv = big_h - h + 1;
+    let wv = big_w - w + 1;
+
+    let t_eff = tile.min(hv).min(wv);
+    let plan = Fft2dPlan::new(next_fast_len(t_eff + h - 1), next_fast_len(t_eff + w - 1));
+
+    let s_slice = s.as_slice().expect("S must be contiguous");
+    let ts_slice = ts.as_slice().expect("Ts must be contiguous");
+    let tiles = tile_bounds(big_h, big_w, h, w, t_eff);
+
+    let sfs: Vec<_> = tiles
+        .par_iter()
+        .map(|&(y0, x0, vh, vw)| {
+            plan.rfft2_padded(&s_slice[y0 * big_w + x0..], vh + h - 1, vw + w - 1, big_w)
+        })
+        .collect();
+
+    let tfs: Vec<_> = (0..m)
+        .into_par_iter()
+        .map(|i| plan.rfft2_template_conj(&ts_slice[i * h * w..(i + 1) * h * w], h, w))
+        .collect();
+
+    (0..m)
+        .into_par_iter()
+        .map(|i| {
+            let mut pos_coords = Vec::with_capacity(tiles.len());
+            let mut neg_coords = Vec::with_capacity(tiles.len());
+
+            for (ti, &(y0, x0, vh, vw)) in tiles.iter().enumerate() {
+                let c_tile = plan.corr_tile(&sfs[ti], &tfs[i], vh, vw);
+                let mut tile_p = (f32::NEG_INFINITY, 0usize, 0usize);
+                let mut tile_n = (f32::NEG_INFINITY, 0usize, 0usize);
+                scan_tile_extrema(&c_tile, y0, x0, vw, true, &mut tile_p, &mut tile_n);
+                pos_coords.push((tile_p.1, tile_p.2));
+                neg_coords.push((tile_n.1, tile_n.2));
+            }
+
+            let ws = w_sums.map_or((h * w) as f64, |ws| ws[i]);
+            let t_i = &ts_slice[i * h * w..(i + 1) * h * w];
+            let pos_dots = rescore_exact_dot(s_slice, big_w, t_i, h, w, &pos_coords);
+            let neg_dots = rescore_exact_dot(s_slice, big_w, t_i, h, w, &neg_coords);
+
+            let mut out = Vec::with_capacity(tiles.len() * 2);
+            for (&(y, x), cp) in pos_coords.iter().zip(pos_dots) {
+                out.push(Cand {
+                    pol: 1,
+                    y,
+                    x,
+                    mism: (ws - cp) / 2.0,
+                });
+            }
+            for (&(y, x), cn) in neg_coords.iter().zip(neg_dots) {
+                out.push(Cand {
+                    pol: -1,
+                    y,
+                    x,
+                    mism: (ws + cn) / 2.0,
+                });
+            }
+            out
+        })
+        .collect()
+}
