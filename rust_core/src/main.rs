@@ -3,7 +3,8 @@ use badapple_mc::{correlate, io, popcount, rotate, svd};
 use clap::{Parser, Subcommand};
 use faer::Par;
 use ndarray::{Array3, s};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -98,6 +99,28 @@ enum Cmd {
         #[arg(long)]
         out_json: PathBuf,
     },
+    SweepVideo {
+        #[arg(long, default_value = "../data/maps/ids_NEWEST_seed1_s4_n2048.npy")]
+        map: PathBuf,
+        #[arg(long, default_value = "../data/frames/badapple_64x48.npy")]
+        frames: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        start: usize,
+        #[arg(long)]
+        end: Option<usize>,
+        #[arg(long, default_value_t = 15)]
+        step_deg: usize,
+        #[arg(long, default_value_t = 16)]
+        batch: usize,
+        #[arg(long, default_value_t = 64)]
+        cands: usize,
+        #[arg(long, default_value_t = 12)]
+        threads: usize,
+        #[arg(long)]
+        out_json: PathBuf,
+        #[arg(long, default_value_t = false)]
+        resume: bool,
+    },
 }
 
 #[derive(Serialize, Clone)]
@@ -124,6 +147,34 @@ struct SweepMatch {
     pol: i32,
     y: usize,
     x: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct SweepPolChoice {
+    mism_pct: f64,
+    theta_deg: f64,
+    sym: String,
+    y: usize,
+    x: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct SweepCand {
+    mism_pct: f64,
+    theta_deg: f64,
+    sym: String,
+    pol: i32,
+    y: usize,
+    x: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct SweepVideoFrameMatch {
+    frame: usize,
+    pos: SweepPolChoice,
+    neg: SweepPolChoice,
+    #[serde(default)]
+    cands: Vec<SweepCand>,
 }
 
 #[derive(Serialize)]
@@ -418,6 +469,257 @@ fn run_sweep(
 
     if let Some(p) = out_json {
         std::fs::write(p, serde_json::to_string_pretty(&best)?)?;
+    }
+
+    Ok(())
+}
+
+fn read_peak_rss_mb() -> Option<f64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmHWM:") {
+            let kb: f64 = rest.split_whitespace().next()?.parse().ok()?;
+            return Some(kb / 1024.0);
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_sweep_video(
+    map: PathBuf,
+    frames: PathBuf,
+    start: usize,
+    end: Option<usize>,
+    step_deg: usize,
+    batch: usize,
+    cands_k: usize,
+    threads: usize,
+    out_json: PathBuf,
+    resume: bool,
+) -> Result<()> {
+    anyhow::ensure!(step_deg > 0, "step_deg must be > 0");
+    anyhow::ensure!(batch > 0, "batch must be > 0");
+    anyhow::ensure!(cands_k >= 2, "cands must be >= 2");
+
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+        .ok();
+
+    let s = io::binarize_ids(&io::load_biome_ids(&map)?, "ocean")?;
+    let all_f = io::load_frames_pm1(&frames, 128)?;
+    let total_frames = all_f.dim().0;
+    let end = end.unwrap_or(total_frames).min(total_frames);
+    anyhow::ensure!(start <= end, "start ({start}) must be <= end ({end})");
+
+    let mut done_map: BTreeMap<usize, SweepVideoFrameMatch> = BTreeMap::new();
+    if resume && out_json.exists() {
+        let existing: Vec<SweepVideoFrameMatch> =
+            serde_json::from_str(&std::fs::read_to_string(&out_json)?)?;
+        for m in existing {
+            done_map.insert(m.frame, m);
+        }
+    }
+
+    let pending: Vec<usize> = (start..end)
+        .filter(|fr| !done_map.contains_key(fr))
+        .collect();
+    let total_pending = pending.len();
+
+    if let Some(parent) = out_json.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let tmp_path = {
+        let mut os = out_json.as_os_str().to_os_string();
+        os.push(".tmp");
+        PathBuf::from(os)
+    };
+
+    if total_pending == 0 {
+        let sorted: Vec<&SweepVideoFrameMatch> = done_map.values().collect();
+        std::fs::write(&tmp_path, serde_json::to_string_pretty(&sorted)?)?;
+        std::fs::rename(&tmp_path, &out_json)?;
+        println!(
+            "frames {start}..{end} already complete ({} total)",
+            done_map.len()
+        );
+        return Ok(());
+    }
+
+    let t_start = Instant::now();
+    let mut processed = 0usize;
+
+    for chunk in pending.chunks(batch) {
+        let t_batch = Instant::now();
+        let fs = io::select_frames(&all_f, chunk);
+        let n = fs.dim().0;
+
+        let empty_choice = SweepPolChoice {
+            mism_pct: f64::INFINITY,
+            theta_deg: 0.0,
+            sym: "R0".into(),
+            y: 0,
+            x: 0,
+        };
+        let mut best_pos = vec![empty_choice.clone(); n];
+        let mut best_neg = vec![empty_choice; n];
+        let mut pools: Vec<Vec<SweepCand>> = (0..n).map(|_| Vec::new()).collect();
+
+        let mut theta = 0usize;
+        while theta < 90 {
+            let (first_t, first_w) =
+                rotate::rotate_frame_masked(&fs.slice(s![0, .., ..]).to_owned(), theta as f64);
+            let (hr, wr) = first_t.dim();
+
+            let mut tw_base = Array3::<f32>::zeros((n, hr, wr));
+            let mut w_sums = vec![0.0f64; n];
+            tw_base.slice_mut(s![0, .., ..]).assign(&first_t);
+            w_sums[0] = first_w;
+
+            for i in 1..n {
+                let (ti, wi) =
+                    rotate::rotate_frame_masked(&fs.slice(s![i, .., ..]).to_owned(), theta as f64);
+                tw_base.slice_mut(s![i, .., ..]).assign(&ti);
+                w_sums[i] = wi;
+            }
+
+            for sym in rotate::ALL8 {
+                let fv = rotate::apply_sym_batch(&tw_base, sym);
+                let per_frame_cands = correlate::exact_search_cands(&s, &fv, 512, Some(&w_sums));
+                let sym_s = format!("{sym:?}");
+
+                for i in 0..n {
+                    let ws = w_sums[i];
+                    for c in &per_frame_cands[i] {
+                        let pct = 100.0 * c.mism / ws;
+                        if c.pol > 0 && pct < best_pos[i].mism_pct {
+                            best_pos[i] = SweepPolChoice {
+                                mism_pct: pct,
+                                theta_deg: theta as f64,
+                                sym: sym_s.clone(),
+                                y: c.y,
+                                x: c.x,
+                            };
+                        } else if c.pol < 0 && pct < best_neg[i].mism_pct {
+                            best_neg[i] = SweepPolChoice {
+                                mism_pct: pct,
+                                theta_deg: theta as f64,
+                                sym: sym_s.clone(),
+                                y: c.y,
+                                x: c.x,
+                            };
+                        }
+
+                        pools[i].push(SweepCand {
+                            mism_pct: pct,
+                            theta_deg: theta as f64,
+                            sym: sym_s.clone(),
+                            pol: c.pol,
+                            y: c.y,
+                            x: c.x,
+                        });
+                    }
+                }
+            }
+
+            theta += step_deg;
+        }
+
+        for i in 0..n {
+            let fr = chunk[i];
+            let pool = &mut pools[i];
+            pool.sort_by(|a, b| a.mism_pct.total_cmp(&b.mism_pct));
+            pool.truncate(cands_k);
+
+            // Guarantee both best positive and best negative candidates are present.
+            let has_pos = pool.iter().any(|c| {
+                c.pol == 1
+                    && c.y == best_pos[i].y
+                    && c.x == best_pos[i].x
+                    && c.sym == best_pos[i].sym
+                    && (c.theta_deg - best_pos[i].theta_deg).abs() < 1e-9
+            });
+            if !has_pos {
+                let bp = SweepCand {
+                    mism_pct: best_pos[i].mism_pct,
+                    theta_deg: best_pos[i].theta_deg,
+                    sym: best_pos[i].sym.clone(),
+                    pol: 1,
+                    y: best_pos[i].y,
+                    x: best_pos[i].x,
+                };
+                if pool.len() == cands_k {
+                    *pool.last_mut().unwrap() = bp;
+                } else {
+                    pool.push(bp);
+                }
+            }
+
+            let has_neg = pool.iter().any(|c| {
+                c.pol == -1
+                    && c.y == best_neg[i].y
+                    && c.x == best_neg[i].x
+                    && c.sym == best_neg[i].sym
+                    && (c.theta_deg - best_neg[i].theta_deg).abs() < 1e-9
+            });
+            if !has_neg {
+                let bn = SweepCand {
+                    mism_pct: best_neg[i].mism_pct,
+                    theta_deg: best_neg[i].theta_deg,
+                    sym: best_neg[i].sym.clone(),
+                    pol: -1,
+                    y: best_neg[i].y,
+                    x: best_neg[i].x,
+                };
+                if pool.len() == cands_k {
+                    // Replace the worst candidate that isn't best_pos.
+                    if let Some(pos_idx) = pool.iter().rposition(|c| {
+                        !(c.pol == 1
+                            && c.y == best_pos[i].y
+                            && c.x == best_pos[i].x
+                            && c.sym == best_pos[i].sym
+                            && (c.theta_deg - best_pos[i].theta_deg).abs() < 1e-9)
+                    }) {
+                        pool[pos_idx] = bn;
+                    }
+                } else {
+                    pool.push(bn);
+                }
+            }
+
+            pool.sort_by(|a, b| a.mism_pct.total_cmp(&b.mism_pct));
+
+            done_map.insert(
+                fr,
+                SweepVideoFrameMatch {
+                    frame: fr,
+                    pos: best_pos[i].clone(),
+                    neg: best_neg[i].clone(),
+                    cands: std::mem::take(pool),
+                },
+            );
+        }
+
+        let sorted: Vec<&SweepVideoFrameMatch> = done_map.values().collect();
+        std::fs::write(&tmp_path, serde_json::to_string_pretty(&sorted)?)?;
+        std::fs::rename(&tmp_path, &out_json)?;
+
+        processed += n;
+        let batch_ms = t_batch.elapsed().as_secs_f64() / n as f64 * 1e3;
+        let avg_sec_per_f = t_start.elapsed().as_secs_f64() / processed as f64;
+        let eta_sec = avg_sec_per_f * (total_pending - processed) as f64;
+        let a = chunk[0];
+        let b = chunk[n - 1] + 1;
+        let rss_str = read_peak_rss_mb()
+            .map(|mb| format!(", peak RSS {mb:.0} MB"))
+            .unwrap_or_default();
+        println!(
+            "frames {a}..{b} done, {batch_ms:.1} ms/frame, ETA {:.1}s ({processed}/{total_pending}{rss_str})",
+            eta_sec
+        );
     }
 
     Ok(())
@@ -721,5 +1023,19 @@ fn main() -> Result<()> {
             threads,
             out_json,
         } => run_match_video(map, frames, k, batch, threads, out_json),
+        Cmd::SweepVideo {
+            map,
+            frames,
+            start,
+            end,
+            step_deg,
+            batch,
+            cands,
+            threads,
+            out_json,
+            resume,
+        } => run_sweep_video(
+            map, frames, start, end, step_deg, batch, cands, threads, out_json, resume,
+        ),
     }
 }
