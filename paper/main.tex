@@ -17,6 +17,9 @@
 
 \graphicspath{{figures/}}
 
+% Personal details live in the gitignored author.tex; author.example.tex holds placeholders.
+\IfFileExists{author.tex}{\input{author.tex}}{\input{author.example.tex}}
+
 % Include a figure file, or a visible placeholder box while it is still missing.
 \newcommand{\figfile}[2]{\IfFileExists{figures/#1}{\includegraphics[width=#2]{#1}}{\fbox{\parbox{\dimexpr#2-2\fboxsep-2\fboxrule\relax}{\centering\small [missing: \detokenize{#1}]}}}}
 
@@ -35,11 +38,11 @@
 \title{FFT Correlation versus SVD-Compressed Templates:\\
 Finding \textit{Bad Apple!!} Frames in Vanilla Minecraft Biome Maps}
 
-\author{\IEEEauthorblockN{Author Name - 00000000}
+\author{\IEEEauthorblockN{\PaperAuthor{} - \PaperNIM}
 \IEEEauthorblockA{\textit{Program Studi Teknik Informatika} \\
 \textit{Sekolah Teknik Elektro dan Informatika} \\
 \textit{Institut Teknologi Bandung, Jalan Ganesha 10 Bandung}\\
-E-mail: sbxte0@gmail.com, 00000000@std.stei.itb.ac.id}
+E-mail: \PaperEmail}
 }
 
 \maketitle
@@ -493,7 +496,7 @@ Bandung, 22 Desember 2026\\[0.1em]
 % The hand-written signature is kept out of the public repository (see .gitignore);
 % without paper/signature.jpg the build leaves blank space for it.
 \IfFileExists{signature.jpg}{\includegraphics[height=1.9cm]{signature.jpg}\\[0.1em]}{\rule{0pt}{2.05cm}\\}
-Author Name, 00000000
+\PaperAuthor, \PaperNIM
 \end{flushright}
 
 \end{document}

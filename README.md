@@ -118,3 +118,7 @@ The crossover figure plots timings recorded on the test machine, kept in `data/r
 cd paper
 make        # builds paper/main.pdf via latexmk
 ```
+
+The author's name, NIM and e-mail come from `paper/author.tex`, which is not committed. Copy
+`paper/author.example.tex` to `paper/author.tex` and fill it in; without it the build uses placeholders.
+The hand-written signature (`paper/signature.jpg`) is likewise local only.

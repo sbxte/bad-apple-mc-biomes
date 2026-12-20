@@ -18,3 +18,6 @@ __pycache__/
 # Personal: hand-written signature (never commit; used only for the locally built submission PDF)
 paper/signature.*
 paper/ttd*
+
+# Personal: author name, NIM and e-mail (template: paper/author.example.tex)
+paper/author.tex
