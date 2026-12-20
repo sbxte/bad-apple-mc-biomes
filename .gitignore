@@ -1,9 +1,6 @@
 # Throwaway prototype directory (not part of the final repo)
 feasibility_check/
 
-# Old local clone of cubiomes (now bundled in vendor/cubiomes-sys, which is tracked)
-vendor/cubiomes/
-
 # Large generated / preprocessed datasets (rebuilt via scripts/prepare_data.sh)
 data/maps/
 data/frames/
