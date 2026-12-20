@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Figures for paper/main.tex: SVD basis, spectrum, reconstruction, SVD matcher,
+"""Figures for paper/main.tex: SVD basis, spectrum, SVD matcher,
 true-sample rendering and rotation stages, crossover, and split examples.
 
 Inputs: data/frames/badapple_64x48.npy, data/maps/ids_NEWEST_seed1_s4_n2048.npy,
@@ -89,48 +89,6 @@ def make_fig_basis(U: np.ndarray, S: np.ndarray):
 
     fig.tight_layout(pad=0.25, w_pad=0.25, h_pad=0.35)
     out = FIG_DIR / "fig_basis.pdf"
-    fig.savefig(out, bbox_inches="tight")
-    plt.close(fig)
-    print(f"Saved {out}")
-
-
-def make_fig_recon(A: np.ndarray, U: np.ndarray, frame_idx: int = 1007):
-    """(b) Original frame 1007 and rank-k reconstructions (k=1,2,5,10,20,40), 7.0 in wide."""
-    f = A[:, frame_idx]
-    f_norm = float(np.linalg.norm(f))
-    ks = [1, 2, 5, 10, 20, 40]
-    coeffs = U[:, : max(ks)].T @ f
-
-    fig, axes = plt.subplots(1, 7, figsize=(7.0, 1.25))
-    labels = ["(a)", "(b)", "(c)", "(d)", "(e)", "(f)", "(g)"]
-
-    axes[0].imshow(f.reshape(48, 64), cmap="gray", vmin=-1.0, vmax=1.0, interpolation="nearest")
-    axes[0].set_title(f"{labels[0]} Original", fontsize=7.2, pad=2.5)
-    axes[0].set_xlabel(f"Frame {frame_idx}", fontsize=6.5, labelpad=2.0)
-
-    for idx, k in enumerate(ks, start=1):
-        fk = U[:, :k] @ coeffs[:k]
-        rel_err = 100.0 * float(np.linalg.norm(f - fk)) / f_norm
-        axes[idx].imshow(
-            np.clip(fk.reshape(48, 64), -1.0, 1.0),
-            cmap="gray",
-            vmin=-1.0,
-            vmax=1.0,
-            interpolation="nearest",
-        )
-        axes[idx].set_title(f"{labels[idx]} $k={k}$", fontsize=7.2, pad=2.5)
-        axes[idx].set_xlabel(f"err {rel_err:.1f}%", fontsize=6.5, labelpad=2.0)
-
-    for ax in axes:
-        ax.set_xticks([])
-        ax.set_yticks([])
-        for sp in ax.spines.values():
-            sp.set_visible(True)
-            sp.set_color("#666666")
-            sp.set_linewidth(0.5)
-
-    fig.tight_layout(pad=0.25, w_pad=0.25)
-    out = FIG_DIR / "fig_recon.pdf"
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {out}")
@@ -503,6 +461,8 @@ def make_fig_svdmix(A: np.ndarray, U: np.ndarray, frame_idx: int = 1007, k: int 
         a.set_xlabel(rf"$B_{{{j + 1}}}$", fontsize=tfs, labelpad=1.5)
     a = ax_at(cols["sum"], yc_top, fh); frame_img(a, f_tilde)
     a.set_title(rf"$\tilde f_i$ ($k={k}$)", fontsize=tfs, pad=2.5)
+    rel_err = 100.0 * float(np.linalg.norm(f - f_tilde)) / float(np.linalg.norm(f))
+    a.set_xlabel(f"err {rel_err:.1f}%", fontsize=tfs, labelpad=1.5)
 
     # ---- bottom row: same weights on the correlation map of each basis image
     a = ax_at(cols["f"], yc_bot, pw)
@@ -705,7 +665,6 @@ if __name__ == "__main__":
     A = load_frame_matrix()
     U, S, _ = randomized_svd(A, k=100, q=4, oversample=20, seed=42)
     make_fig_basis(U, S)
-    make_fig_recon(A, U, frame_idx=1007)
     make_fig_svdmix(A, U, frame_idx=1007, k=20)
     make_fig_render(A, frame_idx=1082, alpha_deg=25.0)
     make_fig_spectrum(A, S)

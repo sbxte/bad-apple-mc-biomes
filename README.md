@@ -105,7 +105,7 @@ done
 
 # Theory figures: dot-product histogram, DFT wave and shift, FFT split, template overlay, FFT pipeline
 uv run --with numpy --with matplotlib python -I scripts/make_fourier_figures.py
-# SVD basis, spectrum, reconstruction, SVD matcher, true-sample rendering and rotation stages,
+# SVD basis, spectrum, SVD matcher, true-sample rendering and rotation stages,
 # crossover, split examples
 uv run --with numpy --with matplotlib python -I scripts/make_concept_figures.py
 ```

@@ -303,8 +303,6 @@ Eq.~\eqref{eq:conv_thm} of Section~\ref{sec:theory}-C turns the correlation of E
 \label{fig:freqpipe}
 \end{figure*}
 
-
-
 \subsection{Exactness}
 For unweighted $\pm 1$ inputs, $C(p)$ is a sum of $hw = 3{,}072$ terms of $\pm 1$, hence an integer between $-3{,}072$ and $+3{,}072$. The FFT works in 32-bit floating point (\texttt{float32}, roughly seven decimal digits), so it returns $C(p)$ with a small rounding error. The largest error measured against a 64-bit brute-force computation is $3.66\times 10^{-4}$, far below $0.5$, so rounding to the nearest integer recovers $C(p)$ exactly, and Eq.~\eqref{eq:pm1_mism} then gives the exact mismatch count. This is cross-checked by an independent \emph{popcount} matcher: each $\pm 1$ row is packed into 64-bit words with one bit per pixel, the XOR (exclusive or) of two words has a 1 exactly where the pixels differ, and counting those bits (a single CPU instruction, \texttt{POPCNT}) gives the mismatch count directly.
 
@@ -313,7 +311,7 @@ For unweighted $\pm 1$ inputs, $C(p)$ is a sum of $hw = 3{,}072$ terms of $\pm 1
 \label{sec:svd}
 % ==============================================================================
 \subsection{Why Frames Compress}
-Most \textit{Bad Apple!!} frames are one or two large white or black blobs on a plain background, so they are strongly related to each other. Flatten each of the $N_f = 6{,}572$ frames (Section~\ref{sec:problem}; $h \times w$ pixels) into a column of length $hw = 3{,}072$ and place the columns side by side to form $A \in \mathbb{R}^{3072 \times 6572}$. The SVD of Eq.~\eqref{eq:svd_def} then writes $A$ as the sum of patterns in Eq.~\eqref{eq:svd_sum}: each column $u_i$ of $U$, reshaped back to $48\times 64$, is a \emph{basis image}, and the singular value $\sigma_i$ says how much of the video that pattern accounts for. Fig.~\ref{fig:basis} shows them: the first basis image $u_1$ resembles an average frame, and later ones add finer structure. Fig.~\ref{fig:recon} rebuilds one frame from only its first $k$ patterns. The squared singular value $\sigma_i^2$ is the share of the total ``energy'' $\sum_i \sigma_i^2$ (the squared Frobenius norm of $A$, Section~\ref{sec:theory}-D) carried by pattern $i$, and the singular-value curve in Fig.~\ref{fig:basis} shows that the first 20 and 40 patterns already hold 80.6\% and 86.1\% of it.
+Most \textit{Bad Apple!!} frames are one or two large white or black blobs on a plain background, so they are strongly related to each other. Flatten each of the $N_f = 6{,}572$ frames (Section~\ref{sec:problem}; $h \times w$ pixels) into a column of length $hw = 3{,}072$ and place the columns side by side to form $A \in \mathbb{R}^{3072 \times 6572}$. The SVD of Eq.~\eqref{eq:svd_def} then writes $A$ as the sum of patterns in Eq.~\eqref{eq:svd_sum}: each column $u_i$ of $U$, reshaped back to $48\times 64$, is a \emph{basis image}, and the singular value $\sigma_i$ says how much of the video that pattern accounts for. Fig.~\ref{fig:basis} shows them: the first basis image $u_1$ resembles an average frame, and later ones add finer structure. A frame rebuilt from only its first $k$ patterns is a soft version of itself: $k = 1$ gives a gray average, and even at $k = 40$ the relative error is 37\%. That is enough to find candidate positions, because exact rescoring repairs the approximation (Section~\ref{sec:svd}-B). The squared singular value $\sigma_i^2$ is the share of the total ``energy'' $\sum_i \sigma_i^2$ (the squared Frobenius norm of $A$, Section~\ref{sec:theory}-D) carried by pattern $i$, and the singular-value curve in Fig.~\ref{fig:basis} shows that the first 20 and 40 patterns already hold 80.6\% and 86.1\% of it.
 
 \begin{figure*}[t]
 \centering
@@ -329,9 +327,9 @@ Most \textit{Bad Apple!!} frames are one or two large white or black blobs on a 
 
 \begin{figure*}[t]
 \centering
-\figfile{fig_recon.pdf}{0.75\textwidth}
-\caption{One frame rebuilt from its first $k$ SVD patterns. The position and size of the blob appear within a few patterns; by $k = 40$ the silhouette is clear but still soft (37\% relative error). That is enough for candidate search, because exact rescoring repairs the approximation (Section~\ref{sec:svd}-B).}
-\label{fig:recon}
+\figfile{fig_svdmix.pdf}{\textwidth}
+\caption{The SVD matcher in pictures, with the frame and map crop of Fig.~\ref{fig:freqpipe}. Top (Step 2): frame $f_i$ is approximately a weighted sum of basis images $B_j$ (``eigenframes''), with weights $c_{ij}$; err is the relative error $\|f_i - \tilde f_i\|/\|f_i\|$. Arrows (Step 3): the map $S$ is FFT-correlated with each basis image once, giving $M_j$. Bottom (Step 4): the same weights mix the $M_j$ into $\tilde C_i$, which approximates the exact $C_i$; green circles mark each peak, and exact rescoring (Step 5) repairs their small offset. Only 4 of the $k=20$ terms are drawn; gray offsets are those where the frame leaves $S$.}
+\label{fig:svdflow}
 \end{figure*}
 
 \subsection{How the Matcher Works}
@@ -339,7 +337,7 @@ Most \textit{Bad Apple!!} frames are one or two large white or black blobs on a 
 
 \textbf{Step 1: correlation is linear.} Correlating the map with a weighted sum of images gives the same weighted sum of the separate correlations, because Eq.~\eqref{eq:xcorr_def} is a sum of products that are each linear in $F$.
 
-\textbf{Step 2: write each frame as a recipe.} Reshape the first $k$ columns $u_1,\dots,u_k$ of $U$ (Section~\ref{sec:theory}-D) into $k$ basis images $B_1,\dots,B_k$ of size $h\times w$. The recipe of frame $f_i$ (the $i$-th column of $A$) is its $k$ coefficients $c_i = U_k^\top f_i$, where $U_k$ is $U$ cut down to $k$ columns. Entry $j$ of $c_i$ is the dot product of $f_i$ with $u_j$ (Section~\ref{sec:theory}-A), so $c_i$ holds the coordinates of $f_i$ in the orthonormal basis $u_1,\dots,u_k$~\cite{munir_algeo}. Then $f_i \approx \sum_j c_{ij}B_j$ (Fig.~\ref{fig:recon}). The basis images play the role of eigenfaces~\cite{munir_eigenface} (images written as combinations of a few eigenvectors of their covariance matrix), here ``eigenframes'': the $u_j$ are eigenvectors of $AA^\top$~\cite{munir_algeo}. Unlike the covariance version, the frames are not mean-centered, so $u_1$ plays the mean's role (Fig.~\ref{fig:basis}).
+\textbf{Step 2: write each frame as a recipe.} Reshape the first $k$ columns $u_1,\dots,u_k$ of $U$ (Section~\ref{sec:theory}-D) into $k$ basis images $B_1,\dots,B_k$ of size $h\times w$. The recipe of frame $f_i$ (the $i$-th column of $A$) is its $k$ coefficients $c_i = U_k^\top f_i$, where $U_k$ is $U$ cut down to $k$ columns. Entry $j$ of $c_i$ is the dot product of $f_i$ with $u_j$ (Section~\ref{sec:theory}-A), so $c_i$ holds the coordinates of $f_i$ in the orthonormal basis $u_1,\dots,u_k$~\cite{munir_algeo}. Then $f_i \approx \sum_j c_{ij}B_j$ (Fig.~\ref{fig:svdflow}, top). The basis images play the role of eigenfaces~\cite{munir_eigenface} (images written as combinations of a few eigenvectors of their covariance matrix), here ``eigenframes'': the $u_j$ are eigenvectors of $AA^\top$~\cite{munir_algeo}. Unlike the covariance version, the frames are not mean-centered, so $u_1$ plays the mean's role (Fig.~\ref{fig:basis}).
 
 \textbf{Step 3: correlate the map with each pattern once.} Compute $M_j = \mathrm{corr}(S, B_j)$ for $j=1,\dots,k$ with the FFT of Section~\ref{sec:exact}-B. This is the only expensive step.
 
@@ -352,14 +350,14 @@ For a batch of frames, this is one dense matrix product between the coefficient 
 
 \textbf{Step 5: repair the approximation.} Because $\tilde{C}_i$ is only approximate, its best position need not be the true best, so the matcher keeps several candidates and checks them exactly. High scores come in clumps (if offset $p$ scores high, so do its neighbors), so a plain top-50 list would hold copies of one peak. Non-maximum suppression (NMS~\cite{neubeck2006}) avoids this: it divides the map into $8\times 8$ blocks and keeps only the highest-scoring offset of each. The best $K = 50$ survivors for each polarity ($\pm F$, Section~\ref{sec:exact}-A) are rescored with the exact dot product of Eq.~\eqref{eq:xcorr_def} and Eq.~\eqref{eq:pm1_mism}.
 
+\textbf{Error.} Let $r_i = f_i - U_k c_i$ be the part of frame $i$ that the $k$ patterns miss (the residual), and $s(p)$ the $h\times w$ window of $S$ under offset $p$, which has $hw$ entries of $\pm 1$ and so length $\sqrt{hw}$. The Cauchy--Schwarz inequality $|\langle a, b\rangle| \le \|a\|\,\|b\|$ (Section~\ref{sec:theory}-A) gives $|C_i(p) - \tilde C_i(p)| = |\langle s(p), r_i\rangle| \le \sqrt{hw}\,\|r_i\|_2$. This worst case is loose, but the Eckart--Young theorem (Section~\ref{sec:theory}-D) ties it to the singular values: $\sum_i \|r_i\|_2^2 = \sum_{j>k}\sigma_j^2$ over all frames.
+
 \begin{figure*}[t]
 \centering
-\figfile{fig_svdmix.pdf}{\textwidth}
-\caption{The SVD matcher in pictures, with the frame and map crop of Fig.~\ref{fig:freqpipe}. Top (Step 2): frame $f_i$ is approximately a weighted sum of basis images $B_j$ (``eigenframes''), with weights $c_{ij}$. Arrows (Step 3): the map $S$ is FFT-correlated with each basis image once, giving $M_j$. Bottom (Step 4): the same weights mix the $M_j$ into $\tilde C_i$, which approximates the exact $C_i$; green circles mark each peak, and exact rescoring (Step 5) repairs their small offset. Only 4 of the $k=20$ terms are drawn; gray offsets are those where the frame leaves $S$.}
-\label{fig:svdflow}
+\figfile{fig_rotation_stages.pdf}{\textwidth}
+\caption{Where the rotation happens. (a) Search: the $64\times 48$ frame is rotated by $\alpha$ (bilinear interpolation, then thresholding to $\pm 1$; gray pixels outside the rotated rectangle get weight $\mu = 0$) and slid over the stored map, which is never rotated; the orange outline is the silhouette at its best offset in this crop (5.8\% mismatch). (b) Render: for the winner, the output pixel lattice (12$\times$9 of its $192\times 144$ points, spaced $4/3$ block apart) is rotated by $\alpha$ about the window's center in world coordinates $(x, z)$, each point is rounded to a block (one is outlined), and the world generator is queried there at scale~1. The stored map (left) holds one sample per $4\times 4$ blocks, so its borders are blockier than the real ones (right).}
+\label{fig:rotation}
 \end{figure*}
-
-\textbf{Error.} Let $r_i = f_i - U_k c_i$ be the part of frame $i$ that the $k$ patterns miss (the residual), and $s(p)$ the $h\times w$ window of $S$ under offset $p$, which has $hw$ entries of $\pm 1$ and so length $\sqrt{hw}$. The Cauchy--Schwarz inequality $|\langle a, b\rangle| \le \|a\|\,\|b\|$ (Section~\ref{sec:theory}-A) gives $|C_i(p) - \tilde C_i(p)| = |\langle s(p), r_i\rangle| \le \sqrt{hw}\,\|r_i\|_2$. This worst case is loose, but the Eckart--Young theorem (Section~\ref{sec:theory}-D) ties it to the singular values: $\sum_i \|r_i\|_2^2 = \sum_{j>k}\sigma_j^2$ over all frames.
 
 \subsection{Randomized SVD}
 Computing all singular vectors of $A$ is wasteful when only the top $k \le 60$ are needed. The randomized SVD of Halko, Martinsson and Tropp~\cite{halko2011} avoids it by probing $A$ with random vectors. It multiplies $A$ by a random matrix $\Omega$ of bell-curve (Gaussian) numbers with $k+\ell$ columns, where $\ell = 40$ extra ``oversampling'' columns make the capture more reliable, so that the columns of $A\Omega$ span roughly the strongest directions of $A$. It then sharpens this subspace with $q = 5$ power iterations (multiplying by $A$ and $A^\top$ repeatedly lets weak directions fade), re-orthonormalizing with a QR decomposition~\cite{golub2013,munir_algeo} each time for numerical stability, and finally takes an ordinary exact SVD of the small projected matrix $Q^\top A$ ($Q$ holds the orthonormal basis from the QR steps). In the Rust implementation (\texttt{faer}~\cite{faer}), the top-40 basis of all 6,572 frames takes 0.24--0.34~s on 12 threads (0.58~s on 1 thread; test machine of Section~\ref{sec:results}-A), versus 6.0--6.7~s (11.0~s on 1 thread) for \texttt{faer}'s full thin SVD, which computes all $\min(3072, 6572) = 3072$ singular vectors, a $19$--$25\times$ saving. Against that full SVD, the largest relative error among the top 40 singular values is $2.2\times 10^{-5}$.
@@ -380,15 +378,10 @@ k^*_{\mathrm{hw}} \approx k^*_{\mathrm{flop}}\cdot \frac{R_{\mathrm{GEMM}}}{R_{\
 Matrix multiplication reuses each loaded number many times inside fast cache, so it is limited by arithmetic (compute-bound), while an FFT has little reuse and strides across memory, so it is limited by data movement (memory-bound). This is the distinction drawn by the roofline model~\cite{williams2009}, though memory traffic was not profiled here. Section~\ref{sec:results} measures the ratio.
 
 % ==============================================================================
+
 \section{Rotation and Rendering}
 \label{sec:rotation}
 % ==============================================================================
-\begin{figure*}[t]
-\centering
-\figfile{fig_rotation_stages.pdf}{\textwidth}
-\caption{Where the rotation happens. (a) Search: the $64\times 48$ frame is rotated by $\alpha$ (bilinear interpolation, then thresholding to $\pm 1$; gray pixels outside the rotated rectangle get weight $\mu = 0$) and slid over the stored map, which is never rotated; the orange outline is the silhouette at its best offset in this crop (5.8\% mismatch). (b) Render: for the winner, the output pixel lattice (12$\times$9 of its $192\times 144$ points, spaced $4/3$ block apart) is rotated by $\alpha$ about the window's center in world coordinates $(x, z)$, each point is rounded to a block (one is outlined), and the world generator is queried there at scale~1. The stored map (left) holds one sample per $4\times 4$ blocks, so its borders are blockier than the real ones (right).}
-\label{fig:rotation}
-\end{figure*}
 
 \textbf{Masked angle sweeps.} A rectangle has 8 orientations that need no resampling, which this paper calls \texttt{sym8}: four rotations by multiples of $90^\circ$, each with or without a mirror. For arbitrary angles, each frame is also rotated by $\alpha \in [0^\circ, 90^\circ)$ in fixed steps (Fig.~\ref{fig:rotation}a), using bilinear interpolation (each new pixel is a weighted average of the four nearest old pixels) followed by thresholding back to $\pm 1$ (at 0), and the 8 orientations are applied on top. The rotated frame no longer fills its bounding rectangle, so the pixels outside it get weight $\mu = 0$ in Eq.~\eqref{eq:weighted}. Steps of $90^\circ$, $15^\circ$, and $5^\circ$ give $8$, $48$, and $144$ orientations. Every rotated frame fits in an $80\times 80$ box (the diagonal of $48\times 64$ is exactly 80), so all orientations can reuse the same transformed map of Fig.~\ref{fig:freqpipe}.
 
@@ -449,8 +442,6 @@ Are real biome maps easier to match than random maps with the same blob sizes? A
 
 \subsection{Splitting Frames: Fidelity Versus Honesty}
 The exact-frame search of Section~\ref{sec:exact} answers ``does this frame exist in Minecraft?''. Cutting each frame into an $R\times C$ grid of tiles and matching every tile independently answers an easier question, because a small piece of a silhouette is much easier to find than the whole. The mismatch collapses quickly (SVD matcher, $k = 20$, the 200 fixed frames): the median falls from 8.74\% for the whole frame (8.68\% with exact FFT, Section~\ref{sec:results}-B) to 3.29\% for $2\times 2$ tiles, 1.16\% for $4\times 4$, and 0.33\% for a $6\times 8$ grid of $8\times 8$-pixel tiles. Only the $1\times 1$ point is the claim ``this exact frame exists''. Anything finer is a mosaic of exact sub-frames, and the videos produced this way are labeled as such. In the full-length mosaic videos, a Viterbi pass that gives all tiles of a frame one shared polarity (Section~\ref{sec:results}-F) cuts polarity flips from 1,910 to 53 ($2\times 2$) and from 2,266 to 19 ($4\times 4$). Fig.~\ref{fig:splitex} compares the three versions on the same frames.
-
-
 
 \begin{figure}[!t]
 \centering
