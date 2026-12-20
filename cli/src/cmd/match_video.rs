@@ -104,8 +104,13 @@ pub fn run(a: Args) -> Result<()> {
             let sub_t = rot_t.slice(s![start..end, .., ..]).to_owned();
             let sub_basis = full_basis.select_frames(&idx);
 
-            let (res, _) =
-                svd::svd_search_and_rescore(&s, &sub_t, &sub_basis, k_eff, 50, 512, 8, true, par);
+            let (res, _) = svd::svd_search_and_rescore(
+                &s,
+                &sub_t,
+                &sub_basis,
+                svd::SvdSearch::new(k_eff, true),
+                par,
+            );
             let (mn, yn, xn) = (
                 res.mism_neg.as_ref().unwrap(),
                 res.y_neg.as_ref().unwrap(),

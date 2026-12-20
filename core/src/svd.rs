@@ -213,8 +213,7 @@ fn rescore_pool(
     s_slice: &[f32],
     big_w: usize,
     ts_slice: &[f32],
-    h: usize,
-    w: usize,
+    (h, w): (usize, usize),
     k_top: usize,
     invert: bool,
 ) -> Vec<(f64, usize, usize)> {
@@ -256,17 +255,48 @@ fn rescore_pool(
         .collect()
 }
 
+/// Search settings for [`svd_search_and_rescore`].
+#[derive(Clone, Copy, Debug)]
+pub struct SvdSearch {
+    /// Rank to use (capped at the basis rank).
+    pub k: usize,
+    /// Candidates per frame kept for exact rescoring.
+    pub k_top: usize,
+    /// Side of the square FFT tile over the map.
+    pub tile: usize,
+    /// Side of the NMS block: at most one candidate per `block x block` cells.
+    pub block: usize,
+    /// Also search the color-inverted frame.
+    pub flip: bool,
+}
+
+impl SvdSearch {
+    /// The settings used throughout the paper: 50 candidates, 512 tiles, 8x8 NMS blocks.
+    pub fn new(k: usize, flip: bool) -> Self {
+        Self {
+            k,
+            k_top: 50,
+            tile: 512,
+            block: 8,
+            flip,
+        }
+    }
+}
+
 pub fn svd_search_and_rescore(
     s: &Array2<f32>,
     ts: &Array3<f32>,
     basis: &SvdBasis,
-    k_use: usize,
-    k_top: usize,
-    tile: usize,
-    block: usize,
-    flip: bool,
+    opts: SvdSearch,
     par: Par,
 ) -> (SearchResult, SvdTimings) {
+    let SvdSearch {
+        k: k_use,
+        k_top,
+        tile,
+        block,
+        flip,
+    } = opts;
     let t_total = Instant::now();
     let (big_h, big_w) = s.dim();
     let (m, h, w) = ts.dim();
@@ -376,9 +406,9 @@ pub fn svd_search_and_rescore(
     }
 
     let t0 = Instant::now();
-    let res_pos = rescore_pool(&pos_pool, s_slice, big_w, ts_slice, h, w, k_top, false);
+    let res_pos = rescore_pool(&pos_pool, s_slice, big_w, ts_slice, (h, w), k_top, false);
     let res_neg =
-        flip.then(|| rescore_pool(&neg_pool, s_slice, big_w, ts_slice, h, w, k_top, true));
+        flip.then(|| rescore_pool(&neg_pool, s_slice, big_w, ts_slice, (h, w), k_top, true));
     let rescore_sec = t0.elapsed().as_secs_f64();
 
     let (mism_neg, y_neg, x_neg) = match res_neg {

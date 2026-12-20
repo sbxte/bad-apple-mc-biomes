@@ -61,7 +61,8 @@ pub fn run(a: Args) -> Result<()> {
     );
 
     for k in [20usize, 40] {
-        let (rs, t) = svd::svd_search_and_rescore(&s, &fs, &basis, k, 50, 512, 8, false, par);
+        let (rs, t) =
+            svd::svd_search_and_rescore(&s, &fs, &basis, svd::SvdSearch::new(k, false), par);
         let diff: Vec<f64> = rs
             .mism_pos
             .iter()

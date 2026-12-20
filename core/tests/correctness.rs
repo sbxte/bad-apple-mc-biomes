@@ -75,7 +75,19 @@ fn test_svd_full_rank_equals_exact() {
 
     let ex = correlate::exact_search(&s, &fs, 40, true, None);
     let basis = svd::build_svd_basis(&fs, 3, 0, Par::Seq);
-    let (rs, _) = svd::svd_search_and_rescore(&s, &fs, &basis, 3, 50, 40, 4, true, Par::Seq);
+    let (rs, _) = svd::svd_search_and_rescore(
+        &s,
+        &fs,
+        &basis,
+        svd::SvdSearch {
+            k: 3,
+            k_top: 50,
+            tile: 40,
+            block: 4,
+            flip: true,
+        },
+        Par::Seq,
+    );
 
     assert_eq!(ex.mism_pos, rs.mism_pos);
     assert_eq!(ex.mism_neg, rs.mism_neg);

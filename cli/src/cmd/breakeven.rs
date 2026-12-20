@@ -86,7 +86,8 @@ pub fn run(a: Args) -> Result<()> {
         println!("-- Map {l}x{l}: Rust Tiled FFT = {fft_ms:.2} ms/f --");
 
         for &k in &a.ks {
-            let (rs, t) = svd::svd_search_and_rescore(&s, &fs, &basis, k, 50, 512, 8, false, par);
+            let (rs, t) =
+                svd::svd_search_and_rescore(&s, &fs, &basis, svd::SvdSearch::new(k, false), par);
 
             let comb_ms = t.combine_sec / n * 1e3;
             let nms_ms = t.nms_sec / n * 1e3;
