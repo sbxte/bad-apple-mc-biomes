@@ -1,5 +1,5 @@
 use crate::util::{EVAL_JSON, FRAMES, MAP_4096, init_threads, write_json};
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use badapple_core::stats::median;
 use badapple_core::{correlate, io, svd};
 use serde::Serialize;
@@ -18,6 +18,12 @@ pub struct Args {
     n_frames: usize,
     #[arg(long, default_value_t = 12)]
     threads: usize,
+    /// Map sizes to time (center crops of the 4096 map; each at most 4096).
+    #[arg(long, value_delimiter = ',', default_values_t = [512usize, 1024, 2048, 4096])]
+    sizes: Vec<usize>,
+    /// SVD ranks to time. The basis is built once at the largest rank.
+    #[arg(long, value_delimiter = ',', default_values_t = [5usize, 10, 15, 20, 25, 30, 40, 60])]
+    ks: Vec<usize>,
     #[arg(long)]
     out_json: Option<PathBuf>,
 }
@@ -37,6 +43,8 @@ struct BreakevenRow {
 }
 
 pub fn run(a: Args) -> Result<()> {
+    ensure!(!a.ks.is_empty() && !a.sizes.is_empty(), "need at least one rank and one size");
+    ensure!(a.sizes.iter().all(|&l| (64..=4096).contains(&l)), "sizes must be in 64..=4096");
     let par = init_threads(a.threads);
 
     let ids4096 = io::load_biome_ids(&a.map4096)?;
@@ -48,14 +56,17 @@ pub fn run(a: Args) -> Result<()> {
     let n = idx.len() as f64;
     let hw = (fs.dim().1 * fs.dim().2) as f64;
 
-    let basis = svd::build_svd_basis(&all_f, 60, 42, par).select_frames(idx);
+    let basis_k = *a.ks.iter().max().unwrap();
+    let basis = svd::build_svd_basis(&all_f, basis_k, 42, par).select_frames(idx);
     println!(
-        "Built full-video 6572-frame rSVD (k=60) in {:.3} s ({}T)",
-        basis.elapsed_svd_sec, a.threads
+        "Built full-video {}-frame rSVD (k={basis_k}) in {:.3} s ({}T)",
+        all_f.dim().0,
+        basis.elapsed_svd_sec,
+        a.threads
     );
 
     let mut rows = Vec::new();
-    for l in [512usize, 1024, 2048, 4096] {
+    for &l in &a.sizes {
         let ids_l = if l < 4096 {
             io::crop_center_2d(&ids4096, l)
         } else {
@@ -68,7 +79,7 @@ pub fn run(a: Args) -> Result<()> {
         let fft_ms = re.elapsed_sec / n * 1e3;
         println!("-- Map {l}x{l}: Rust Tiled FFT = {fft_ms:.2} ms/f --");
 
-        for k in [5usize, 10, 15, 20, 25, 30, 40, 60] {
+        for &k in &a.ks {
             let (rs, t) = svd::svd_search_and_rescore(&s, &fs, &basis, k, 50, 512, 8, false, par);
 
             let comb_ms = t.combine_sec / n * 1e3;

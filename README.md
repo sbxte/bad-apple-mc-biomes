@@ -87,17 +87,31 @@ scripts/make_comparison_video.sh \
     out/badapple_vanilla_2048_k20.mp4 out/badapple_mosaic_2x2.mp4 out/badapple_mosaic_4x4.mp4 \
     out/comparison_10s.mp4 --seconds 10
 ```
-Figure scripts need `numpy` and `matplotlib` and the release binary (they call `badapple-mc sample` for true-sampled patches); video rendering requires `ffmpeg` on `PATH`.
 
-Other helpers: `badapple-mc genmap --scale 4 --size 2048 --out map.npy` generates one map, and
+Other helpers: `badapple-mc genmap --scale 4 --size 2048 --out map.npy` generates one map,
+`badapple-mc extract-frames --video badapple.mp4` writes the 64×48 frames, and
 `badapple-mc sample --width W --height H` reads `cx cz angle_deg scale mirror` lines on stdin and
 writes `W*H` biome IDs per line to stdout.
 
-Regenerate the paper figures (all vector PDFs under `paper/figures/`):
+## Regenerate the Paper Figures
+All figures in `paper/figures/` come from two scripts (they need `numpy` and `matplotlib`;
+`make_concept_figures.py` also needs the release binary, for `badapple-mc sample`):
+
 ```bash
-python3 scripts/make_paper_figures.py     # result figures
-python3 scripts/make_concept_figures.py   # SVD basis, spectrum, reconstruction, crossover
+# Inputs for the split-example figure (deterministic; a few minutes)
+for s in "1 1" "2 2" "4 4"; do set -- $s
+    ./target/release/badapple-mc match-video --eval-only --split $1 $2 --out-json out/eval_split_$1x$2.json
+done
+
+# Theory figures: dot-product histogram, DFT wave and shift, FFT split, template overlay, FFT pipeline
+uv run --with numpy --with matplotlib python -I scripts/make_fourier_figures.py
+# SVD basis, spectrum, reconstruction, SVD matcher, true-sample rendering and rotation stages,
+# crossover, split examples
+uv run --with numpy --with matplotlib python -I scripts/make_concept_figures.py
 ```
+
+The crossover figure plots timings recorded on the test machine, kept in `data/results/`
+(see `data/results/README.md` for the command that re-measures them).
 
 ## Build the Paper
 ```bash

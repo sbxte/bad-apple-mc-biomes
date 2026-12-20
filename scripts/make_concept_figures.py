@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Generate conceptual & data-driven vector PDF figures for paper/main.tex (Tasks 15-16)."""
+"""Figures for paper/main.tex: SVD basis, spectrum, reconstruction, SVD matcher,
+true-sample rendering and rotation stages, crossover, and split examples.
+
+Inputs: data/frames/badapple_64x48.npy, data/maps/ids_NEWEST_seed1_s4_n2048.npy,
+data/results/crossover_2048_12t.json, out/eval_split_{1x1,2x2,4x4}.json (see README),
+and the release binary target/release/badapple-mc (for `badapple-mc sample`).
+"""
 
 import json
 import math
@@ -15,9 +21,8 @@ FIG_DIR = ROOT / "paper" / "figures"
 FIG_DIR.mkdir(parents=True, exist_ok=True)
 
 FRAMES_NPY = ROOT / "data" / "frames" / "badapple_64x48.npy"
-CROSSOVER_JSON = Path(
-    "/home/sbyte/.gemini/antigravity-cli/brain/2dc606a5-8764-4f3a-8048-30fccde079cb/scratch/crossover_2048_12t.json"
-)
+CROSSOVER_JSON = ROOT / "data" / "results" / "crossover_2048_12t.json"
+SPLIT_JSON = {s: ROOT / "out" / f"eval_split_{s}.json" for s in ("1x1", "2x2", "4x4")}
 
 plt.rcParams.update({
     "font.family": "serif",
@@ -185,12 +190,12 @@ def make_fig_spectrum(A: np.ndarray, S: np.ndarray):
 def make_fig_crossover():
     """(d) Crossover sweep at 2048^2, 12T, N=100 (3.4 x 2.4 in)."""
     with open(CROSSOVER_JSON) as f:
-        rows = json.load(f)
+        rows = [r for r in json.load(f) if r["map_l"] == 2048]
 
     ks = np.array([r["k"] for r in rows], dtype=float)
-    tot = np.array([r["tot_ms"] for r in rows], dtype=float)
-    comb = np.array([r["comb_ms"] for r in rows], dtype=float)
-    fft_ms = float(rows[0]["fft_ms"])
+    tot = np.array([r["svd_total_ms"] for r in rows], dtype=float)
+    comb = np.array([r["svd_combine_ms"] for r in rows], dtype=float)
+    fft_ms = float(rows[0]["fft_tiled_ms"])
     k_flop = 1.25 * math.log2(2048 * 2048)  # 27.5
 
     # Interpolate crossing where SVD total meets tiled FFT
@@ -228,49 +233,6 @@ def make_fig_crossover():
 
     fig.tight_layout(pad=0.35)
     out = FIG_DIR / "fig_crossover.pdf"
-    fig.savefig(out, bbox_inches="tight")
-    plt.close(fig)
-    print(f"Saved {out}")
-
-
-def make_fig_split():
-    """(e) Frame-splitting mosaic curve: log(tiles) vs median & p90 mismatch (3.4 x 2.3 in)."""
-    import csv
-
-    csv_path = ROOT / "out" / "split_curve.csv"
-    splits, tiles, meds, p90s = [], [], [], []
-    with open(csv_path, newline="") as f:
-        for row in csv.DictReader(f):
-            splits.append(row["split"])
-            tiles.append(int(row["tiles"]))
-            meds.append(float(row["median"]))
-            p90s.append(float(row["p90"]))
-
-    fig, ax = plt.subplots(figsize=(3.4, 2.3))
-    ax.semilogx(tiles, meds, "o-", color="#1f4e79", lw=1.5, ms=4.0, label="Median mismatch (%)")
-    ax.semilogx(tiles, p90s, "s--", color="#b84a14", lw=1.35, ms=3.5, label="p90 mismatch (%)")
-
-    ax.annotate(
-        f"1×1 exact frame\n({meds[0]:.2f}%)",
-        xy=(tiles[0], meds[0]),
-        xytext=(tiles[0] * 1.12, 1.6),
-        fontsize=6.6,
-        fontweight="bold",
-        arrowprops=dict(arrowstyle="->", color="#111111", lw=0.8),
-    )
-
-    ax.set_xticks(tiles)
-    ax.set_xticklabels([f"{t}\n({s})" if t in (1, 4, 16, 48) else str(t) for t, s in zip(tiles, splits)], fontsize=6.6)
-    ax.xaxis.set_minor_locator(plt.NullLocator())
-    ax.set_xlim(0.85, max(tiles) * 1.25)
-    ax.set_ylim(0, max(p90s) * 1.12)
-    ax.set_xlabel("Sub-frames per frame (tiles, log scale)")
-    ax.set_ylabel("Frame mismatch (%)")
-    ax.grid(True, alpha=0.25, lw=0.5)
-    ax.legend(loc="upper right", frameon=True, framealpha=0.94, fontsize=6.6)
-
-    fig.tight_layout(pad=0.35)
-    out = FIG_DIR / "fig_split.pdf"
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {out}")
@@ -349,10 +311,9 @@ def make_fig_split_examples():
 
     RENDER_BIN = ROOT / "target" / "release" / "badapple-mc"
 
-    scr = Path("/tmp/claude-1000/s/978890165353/scratchpad")
-    m1 = {int(r["frame"]): r for r in json.load(open(scr / "eval_split_1x1.json"))}
-    m2 = {int(r["frame"]): r for r in json.load(open(scr / "eval_split_2x2.json"))}
-    m4 = {int(r["frame"]): r for r in json.load(open(scr / "eval_split_4x4.json"))}
+    m1 = {int(r["frame"]): r for r in json.load(open(SPLIT_JSON["1x1"]))}
+    m2 = {int(r["frame"]): r for r in json.load(open(SPLIT_JSON["2x2"]))}
+    m4 = {int(r["frame"]): r for r in json.load(open(SPLIT_JSON["4x4"]))}
 
     frames_u8 = np.load(FRAMES_NPY)
     target_frames = [(4839, "p30"), (1007, "p50"), (5032, "p70")]
@@ -749,5 +710,4 @@ if __name__ == "__main__":
     make_fig_render(A, frame_idx=1082, alpha_deg=25.0)
     make_fig_spectrum(A, S)
     make_fig_crossover()
-    if (ROOT / "out" / "split_curve.csv").exists():
-        make_fig_split()
+    make_fig_split_examples()
