@@ -5,7 +5,7 @@ use std::time::Instant;
 
 fn pack_map_rows(s: &[f32], big_h: usize, big_w: usize) -> (Vec<u64>, usize) {
     // +1 trailing zero word so (base + 1) is always in bounds when sh > 0
-    let stride = (big_w + 63) / 64 + 1;
+    let stride = big_w.div_ceil(64) + 1;
     let mut packed = vec![0u64; big_h * stride];
 
     for r in 0..big_h {
@@ -92,13 +92,12 @@ pub fn popcount_map(s: &Array2<f32>, f: &Array2<f32>) -> Array2<u32> {
 
     out.par_chunks_mut(wv).enumerate().for_each(|(y, row_out)| {
         if w == 64 {
-            for c in 0..wv {
-                row_out[c] =
-                    score_pos::<true>(&packed, stride, y, c >> 6, c & 63, &fbits, u64::MAX);
+            for (c, out) in row_out.iter_mut().enumerate() {
+                *out = score_pos::<true>(&packed, stride, y, c >> 6, c & 63, &fbits, u64::MAX);
             }
         } else {
-            for c in 0..wv {
-                row_out[c] = score_pos::<false>(&packed, stride, y, c >> 6, c & 63, &fbits, mask);
+            for (c, out) in row_out.iter_mut().enumerate() {
+                *out = score_pos::<false>(&packed, stride, y, c >> 6, c & 63, &fbits, mask);
             }
         }
     });

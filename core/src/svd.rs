@@ -169,8 +169,8 @@ fn block_topk_one<const NEGATE: bool>(
     k_top: usize,
     block: usize,
 ) -> Vec<(f32, usize, usize)> {
-    let gy = (vh + block - 1) / block;
-    let gx = (vw + block - 1) / block;
+    let gy = vh.div_ceil(block);
+    let gx = vw.div_ceil(block);
     let k_out = k_top.min(gy * gx);
     let mut cands = Vec::with_capacity(gy * gx);
 
@@ -317,8 +317,8 @@ pub fn svd_search_and_rescore(
             .into_par_iter()
             .map(|j| plan.corr_tile(&sf, &bfs[j], vh, vw))
             .collect();
-        for j in 0..k {
-            mt_scratch.col_as_slice_mut(j)[..npix].copy_from_slice(&maps[j]);
+        for (j, map) in maps.iter().enumerate() {
+            mt_scratch.col_as_slice_mut(j)[..npix].copy_from_slice(map);
         }
         maps_sec += t0.elapsed().as_secs_f64();
 
@@ -446,7 +446,7 @@ mod tests {
     #[test]
     fn test_block_topk_one_pos_and_neg() {
         let mut grid = vec![0.0f32; 8 * 8];
-        grid[1 * 8 + 2] = 9.5;
+        grid[8 + 2] = 9.5;
         grid[6 * 8 + 5] = -12.0;
 
         let pos = block_topk_one::<false>(&grid, 8, 8, 10, 20, 1, 4);
