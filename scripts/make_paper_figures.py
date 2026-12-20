@@ -21,7 +21,7 @@ SCRATCH = Path(
     "/home/sbyte/.gemini/antigravity-cli/brain/2dc606a5-8764-4f3a-8048-30fccde079cb/scratch"
 )
 FRAMES_NPY = ROOT / "data" / "frames" / "badapple_64x48.npy"
-RENDER_BIN = ROOT / "rust_core" / "cubiomes_render"
+RENDER_BIN = ROOT / "target" / "release" / "badapple-mc"
 
 # Standard Minecraft / cubiomes-inspired biome palette (RGB)
 OCEAN_IDS = {0, 10, 24, 44, 45, 46, 47, 48, 49, 50}
@@ -186,33 +186,14 @@ def sym_to_rot_mirror(sym: str):
 
 
 def sample_biome_patch(cx: float, cz: float, angle_deg: float, scale: float, mirror: int, out_w: int, out_h: int):
-    with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as tf:
-        tmp_path = tf.name
-    try:
-        subprocess.run(
-            [
-                str(RENDER_BIN),
-                "sample",
-                "NEWEST",
-                "1",
-                f"{cx:.3f}",
-                f"{cz:.3f}",
-                f"{angle_deg:.4f}",
-                f"{scale:.4f}",
-                str(mirror),
-                str(out_w),
-                str(out_h),
-                tmp_path,
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        raw = np.fromfile(tmp_path, dtype=np.uint8).reshape((out_h, out_w))
-    finally:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-    return raw
+    query = f"{cx:.3f} {cz:.3f} {angle_deg:.4f} {scale:.4f} {mirror}\n"
+    raw = subprocess.run(
+        [str(RENDER_BIN), "sample", "--width", str(out_w), "--height", str(out_h)],
+        input=query.encode("ascii"),
+        capture_output=True,
+        check=True,
+    ).stdout
+    return np.frombuffer(raw, dtype=np.uint8).reshape((out_h, out_w))
 
 
 def ids_to_rgb(ids: np.ndarray) -> np.ndarray:

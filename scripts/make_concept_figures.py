@@ -276,7 +276,7 @@ def make_fig_split():
     print(f"Saved {out}")
 
 
-# Biome id -> RGB used by the video renderer (same table as rust_core/src/video.rs).
+# Biome id -> RGB used by the video renderer (same table as core/src/biomes.rs).
 BIOME_LUT = np.full((256, 3), 120, dtype=np.uint8)
 _COLORS = {
     0: (0, 0, 112),
@@ -328,7 +328,7 @@ _COLORS = {
 for _bid, _col in _COLORS.items():
     BIOME_LUT[_bid] = _col
 
-# Sym8 -> (base_angle_deg for cubiomes_render at theta=0, mirror, swapped_hw)
+# Sym8 -> (base_angle_deg for `badapple-mc sample` at theta=0, mirror, swapped_hw)
 # Checked against rotate::apply_sym: rot90_ccw(k) moves (r, c) -> (w-1-c, r),
 # so sampling the inverse in world coords uses -90*k.
 SYM_MAP = {
@@ -347,7 +347,7 @@ def make_fig_split_examples():
     """(f) 3x4 comparison for frames 4839 (p30), 1007 (p50), 5032 (p70): Orig | 1x1 | 2x2 | 4x4."""
     import subprocess
 
-    RENDER_BIN = ROOT / "rust_core" / "cubiomes_render"
+    RENDER_BIN = ROOT / "target" / "release" / "badapple-mc"
 
     scr = Path("/tmp/claude-1000/s/978890165353/scratchpad")
     m1 = {int(r["frame"]): r for r in json.load(open(scr / "eval_split_1x1.json"))}
@@ -363,7 +363,7 @@ def make_fig_split_examples():
 
     def sample_tile_rgb(cx, cz, ang, mir, out_w, out_h):
         proc = subprocess.Popen(
-            [str(RENDER_BIN), "batch", "NEWEST", "1", str(out_w), str(out_h)],
+            [str(RENDER_BIN), "sample", "--width", str(out_w), "--height", str(out_h)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         )
@@ -396,7 +396,7 @@ def make_fig_split_examples():
         mism = min(pos_m, neg_m)
 
         proc = subprocess.Popen(
-            [str(RENDER_BIN), "batch", "NEWEST", "1", str(tpw), str(tph)],
+            [str(RENDER_BIN), "sample", "--width", str(tpw), "--height", str(tph)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         )
@@ -636,11 +636,9 @@ def make_fig_render(A: np.ndarray, frame_idx: int = 1082, alpha_deg: float = 25.
     r0, c0 = 1431, 1122
     cells = oc_map(ids[r0 : r0 + 6, c0 : c0 + 6])
     cxw, czw = (c0 - 1024) * 4 + 11.5, (r0 - 1024) * 4 + 11.5
-    tmp = Path("/tmp/claude_render_patch.bin")
-    subprocess.run([str(ROOT / "rust_core" / "cubiomes_render"), "sample", "NEWEST", "1", str(cxw), str(czw),
-                    "0", "1", "0", "24", "24", str(tmp)], check=True)
-    blocks = oc_map(np.fromfile(tmp, np.uint8).reshape(24, 24))
-    tmp.unlink()
+    raw = subprocess.run([str(ROOT / "target" / "release" / "badapple-mc"), "sample", "--width", "24", "--height", "24"],
+                         input=f"{cxw} {czw} 0 1 0\n".encode(), capture_output=True, check=True).stdout
+    blocks = oc_map(np.frombuffer(raw, np.uint8).reshape(24, 24))
     # rotated output lattice: spacing 4/3 block (192x144 panel for a 64x48 frame), rotated by alpha
     nu, nv, sp = 12, 9, 4.0 / 3.0
     uu, vv = np.meshgrid((np.arange(nu) - (nu - 1) / 2) * sp, (np.arange(nv) - (nv - 1) / 2) * sp)

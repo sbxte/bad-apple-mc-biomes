@@ -3,24 +3,25 @@
 FFT cross-correlation versus SVD-compressed binary template matching over unmodified vanilla Minecraft Overworld biome maps (seed 1, Minecraft 1.21 Winter Drop via `cubiomes`, sea level `y = 15`).
 
 ## Repository Layout
-- `rust_core/` — Rust implementation (`realfft`/`rustfft`, `faer`, `rayon`, bit-packed `u64` popcount oracle, randomized SVD, masked arbitrary-angle rotations, CLI, and correctness tests) + `cubiomes_render.c` true-sample coordinate-rotation renderer.
-- `scripts/` — `genmap.c` and `prepare_data.sh` to clone `cubiomes`, compile C helpers, and regenerate the `.npy` biome maps and preprocessed 64×48 frames into `data/`.
+- `core/` — library crate `badapple-core`: map and frame loading, ±1 binarization, tiled real FFT correlation (`realfft`/`rustfft`), bit-packed `u64` popcount oracle, randomized SVD and the SVD matcher (`faer`, `rayon`), sym8 and masked arbitrary-angle rotations, Viterbi smoothing, the `cubiomes` world (map generation and true-sample rendering of rotated windows), the video frame compositor, and the correctness tests and Criterion benchmarks.
+- `cli/` — binary crate `badapple-mc`: one subcommand per experiment (`cli/src/cmd/`), plus the ffmpeg pipe for rendering.
+- `vendor/cubiomes-sys/` — the `cubiomes-sys` 0.1.3 FFI crate with its bundled cubiomes C source, patched to build with current clang (see `vendor/cubiomes-sys/PATCHED.md`).
+- `scripts/` — `prepare_data.sh` (build, generate maps, extract frames), figure scripts, `make_comparison_video.sh`, `homelab_bench.sh`.
 - `data/` — holds the frozen 200-frame evaluation indices (`eval_frames.json`). Large generated `.npy` maps and extracted frames are gitignored and rebuilt by `scripts/prepare_data.sh`.
 - `paper/` — IEEEtran LaTeX paper (`main.tex`, `references.bib`, `Makefile`).
 
 ## Setup & Data Preparation
-Requires: Rust (`cargo`), `gcc` (with OpenMP), `python3` + `numpy`, `ffmpeg` (for extracting frames from `badapple.mp4`), and `latexmk` + `pdflatex` (for the paper).
+Requires: Rust (`cargo`), a C compiler and libclang (cubiomes is compiled and bound at build time), `ffmpeg` (frame extraction and video rendering), `python3` + `numpy` + `matplotlib` (figures only), and `latexmk` + `pdflatex` (the paper).
 
 ```bash
-# 1. Clone cubiomes, build genmap + cubiomes_render, generate maps (seed 1, y=15),
-#    and extract 64x48 grayscale frames from your Bad Apple!! video:
+# Build, generate the maps (seed 1, sea level) and extract 64x48 grayscale frames
+# from your Bad Apple!! video:
 ./scripts/prepare_data.sh /path/to/badapple.mp4
 ```
 
-## Build, Test, and Benchmark (Rust Core)
+## Build, Test, and Benchmark
+Run everything from the repository root; the default `data/` paths are relative to it.
 ```bash
-cd rust_core
-
 # Run unit + integration tests (native CPU flags enabled via .cargo/config.toml)
 cargo test --release
 
@@ -47,32 +48,32 @@ cargo build --release
 ./target/release/badapple-mc full-svd --k 40 --threads 12
 
 # Match every frame (SVD k=20, sym8 + flip); writes per-frame matches as JSON
-./target/release/badapple-mc match-video --k 20 --batch 512 --threads 12 --out-json ../out/matches.json
+./target/release/badapple-mc match-video --k 20 --batch 512 --threads 12 --out-json out/matches.json
 ```
 
 Temporally smooth rotation search for the video (15-degree sweep, 64 candidates per frame,
 chunked and resumable; split frame ranges across machines and merge afterwards):
 ```bash
-./target/release/badapple-mc sweep-video --start 0 --end 6572 --step-deg 15 --out-json ../out/sw.json --resume
-./target/release/badapple-mc merge --out ../out/merged.json ../out/sw.json       # merges chunks, checks for gaps
-./target/release/badapple-mc smooth --matches ../out/merged.json --out ../out/path.json \
+./target/release/badapple-mc sweep-video --start 0 --end 6572 --step-deg 15 --out-json out/sw.json --resume
+./target/release/badapple-mc merge --out out/merged.json out/sw.json       # merges chunks, checks for gaps
+./target/release/badapple-mc smooth --matches out/merged.json --out out/path.json \
     --lam-pol 12 --lam-pos 8 --pos-cap 48 --lam-rot 6 --lam-mir 8                # Viterbi over candidates
-./target/release/badapple-mc render --path ../out/path.json --out ../out/badapple_smooth.mp4 [--audio /path/to/badapple.mp4]
+./target/release/badapple-mc render --path out/path.json --out out/badapple_smooth.mp4 [--audio /path/to/badapple.mp4]
 ```
 
 Mosaic variant: split every frame into R x C tiles and match each tile independently
 (SVD, `sym8` + flip). `--split 1 1` is the exact-frame search; anything else is a
 mosaic of exact sub-frames and the rendered video says so in its bar:
 ```bash
-./target/release/badapple-mc match-video --split 2 2 --eval-only --k 20 --out-json ../out/split22.json  # 200 frozen frames
-./target/release/badapple-mc match-video --split 4 4 --k 20 --batch 1024 --out-json ../out/split44.json  # full video
-./target/release/badapple-mc render --split-matches ../out/split44.json --grid --out ../out/badapple_mosaic_4x4.mp4
+./target/release/badapple-mc match-video --split 2 2 --eval-only --k 20 --out-json out/split22.json  # 200 frozen frames
+./target/release/badapple-mc match-video --split 4 4 --k 20 --batch 1024 --out-json out/split44.json  # full video
+./target/release/badapple-mc render --split-matches out/split44.json --grid --out out/badapple_mosaic_4x4.mp4
 ```
 
-Render plain `match-video` output (polarity Viterbi smoothing, true-sampled biomes via
-`cubiomes_render batch`, H.264 via `ffmpeg`):
+Render plain `match-video` output (polarity Viterbi smoothing, biomes true-sampled from
+the world through `cubiomes`, H.264 via `ffmpeg`):
 ```bash
-./target/release/badapple-mc render --matches ../out/matches.json --out ../out/badapple.mp4
+./target/release/badapple-mc render --matches out/matches.json --out out/badapple.mp4
 ```
 
 Stack a `1x1` exact-frame video with `2x2` and `4x4` mosaic videos into a single labeled
@@ -86,7 +87,11 @@ scripts/make_comparison_video.sh \
     out/badapple_vanilla_2048_k20.mp4 out/badapple_mosaic_2x2.mp4 out/badapple_mosaic_4x4.mp4 \
     out/comparison_10s.mp4 --seconds 10
 ```
-Figure scripts need `numpy` and `matplotlib`; video rendering requires `ffmpeg` on `PATH` and the compiled `cubiomes_render` C helper.
+Figure scripts need `numpy` and `matplotlib` and the release binary (they call `badapple-mc sample` for true-sampled patches); video rendering requires `ffmpeg` on `PATH`.
+
+Other helpers: `badapple-mc genmap --scale 4 --size 2048 --out map.npy` generates one map, and
+`badapple-mc sample --width W --height H` reads `cx cz angle_deg scale mirror` lines on stdin and
+writes `W*H` biome IDs per line to stdout.
 
 Regenerate the paper figures (all vector PDFs under `paper/figures/`):
 ```bash

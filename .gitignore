@@ -1,8 +1,8 @@
 # Throwaway prototype directory (not part of the final repo)
 feasibility_check/
 
-# Cloned third-party source (fetched by scripts/prepare_data.sh)
-vendor/
+# Old local clone of cubiomes (now bundled in vendor/cubiomes-sys, which is tracked)
+vendor/cubiomes/
 
 # Large generated / preprocessed datasets (rebuilt via scripts/prepare_data.sh)
 data/maps/
@@ -11,10 +11,8 @@ data/*.mp4
 data/*.bin
 out/
 
-# Compiled binaries and Rust build artifacts
-rust_core/target/
-rust_core/cubiomes_render
-scripts/genmap
+# Rust build artifacts
+target/
 
 # Python caches
 __pycache__/

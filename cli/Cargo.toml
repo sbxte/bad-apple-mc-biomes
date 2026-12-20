@@ -1,0 +1,20 @@
+[package]
+name = "badapple-mc"
+version.workspace = true
+edition.workspace = true
+description = "Command-line driver for the Bad Apple!! biome-map matcher"
+
+[[bin]]
+name = "badapple-mc"
+path = "src/main.rs"
+
+[dependencies]
+badapple-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+faer.workspace = true
+ndarray.workspace = true
+ndarray-npy.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true

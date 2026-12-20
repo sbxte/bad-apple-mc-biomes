@@ -31,10 +31,10 @@ for f in data/maps/ids_NEWEST_seed1_s4_n2048.npy data/frames/badapple_64x48.npy 
   [ -f "$ROOT/$f" ] || { echo "missing $f (copy the data bundle into the repo root first)" >&2; exit 1; }
 done
 
-BIN="$ROOT/rust_core/target/release/badapple-mc"
+BIN="$ROOT/target/release/badapple-mc"
 if [ ! -x "$BIN" ]; then
   echo "[build] cargo build --release (native CPU target)"
-  (cd "$ROOT/rust_core" && nice -n 19 cargo build --release)
+  (cd "$ROOT" && nice -n 19 cargo build --release)
 fi
 
 max_temp() {  # highest thermal zone reading in degrees C, or "n/a"
@@ -58,7 +58,7 @@ else
   echo "warning: systemd user scopes unavailable; running with nice only (no cgroup caps)" >&2
 fi
 
-cd "$ROOT/rust_core"
+cd "$ROOT"
 OUT=$("${LIMIT[@]}" nice -n 19 "$BIN" sweep --step-deg "$STEP" --n-frames "$FRAMES" --threads "$THREADS" 2>&1)
 echo "$OUT"
 echo "Temp after:  $(max_temp)"

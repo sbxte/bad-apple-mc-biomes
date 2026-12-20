@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["core", "cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+badapple-core = { path = "core" }
+ab_glyph = "0.2.33"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+cubiomes = { version = "0.3.3", default-features = false, features = ["cc_build"] }
+faer = "0.21"
+ndarray = "0.16"
+ndarray-npy = "0.9"
+num-complex = "0.4"
+rand = "0.8"
+rand_distr = "0.4"
+rayon = "1"
+realfft = "3"
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+# cubiomes-sys 0.1.3 pins bindgen 0.71, which emits empty placeholder structs under
+# clang >= 23 and fails to compile. vendor/cubiomes-sys is the published 0.1.3 crate
+# with only its bindgen requirement raised to 0.73; its bundled cubiomes C source is
+# unchanged (identical to Cubitect/cubiomes commit e61f905).
+[patch.crates-io]
+cubiomes-sys = { path = "vendor/cubiomes-sys" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
