@@ -188,7 +188,11 @@ pub fn merge_chunks(chunk_paths: &[PathBuf], allow_partial: bool) -> Result<Vec<
     };
     let mut errs = Vec::new();
     if !dups.is_empty() {
-        errs.push(format!("duplicate frames ({}): {}", dups.len(), sample(&dups)));
+        errs.push(format!(
+            "duplicate frames ({}): {}",
+            dups.len(),
+            sample(&dups)
+        ));
     }
     if !gaps.is_empty() {
         let max_fr = merged.last().unwrap().0;

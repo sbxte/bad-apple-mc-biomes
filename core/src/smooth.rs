@@ -191,9 +191,18 @@ pub fn viterbi_polarity(pos_neg_costs: &[(f64, f64)], switch_penalty: f64) -> Po
         state[i] = back[i + 1][state[i + 1]];
     }
 
-    let raw: Vec<usize> = pos_neg_costs.iter().map(|&(p, ng)| (p > ng) as usize).collect();
+    let raw: Vec<usize> = pos_neg_costs
+        .iter()
+        .map(|&(p, ng)| (p > ng) as usize)
+        .collect();
     let flips = |s: &[usize]| s.windows(2).filter(|w| w[0] != w[1]).count();
-    let pick = |i: usize, s: usize| if s == 0 { pos_neg_costs[i].0 } else { pos_neg_costs[i].1 };
+    let pick = |i: usize, s: usize| {
+        if s == 0 {
+            pos_neg_costs[i].0
+        } else {
+            pos_neg_costs[i].1
+        }
+    };
 
     PolarityPath {
         raw_flips: flips(&raw),

@@ -61,7 +61,14 @@ fn rounded(x: f64, decimals: usize) -> f64 {
     format!("{x:.decimals$}").parse().unwrap()
 }
 
-fn query(cx: f64, cz: f64, angle_deg: f64, angle_decimals: usize, scale: f64, mirror: bool) -> SampleQuery {
+fn query(
+    cx: f64,
+    cz: f64,
+    angle_deg: f64,
+    angle_decimals: usize,
+    scale: f64,
+    mirror: bool,
+) -> SampleQuery {
     SampleQuery {
         cx: rounded(cx, 2),
         cz: rounded(cz, 2),
@@ -71,18 +78,49 @@ fn query(cx: f64, cz: f64, angle_deg: f64, angle_decimals: usize, scale: f64, mi
     }
 }
 
-fn spawn_ffmpeg(vid_w: usize, vid_h: usize, fps: usize, audio: Option<&Path>, out_mp4: &Path) -> Result<Child> {
+fn spawn_ffmpeg(
+    vid_w: usize,
+    vid_h: usize,
+    fps: usize,
+    audio: Option<&Path>,
+    out_mp4: &Path,
+) -> Result<Child> {
     ensure_parent_dir(out_mp4)?;
     let mut cmd = Command::new("ffmpeg");
-    cmd.args(["-y", "-loglevel", "warning", "-f", "rawvideo", "-pix_fmt", "rgb24"])
-        .args(["-s", &format!("{vid_w}x{vid_h}"), "-r", &fps.to_string(), "-i", "-"]);
+    cmd.args([
+        "-y",
+        "-loglevel",
+        "warning",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+    ])
+    .args([
+        "-s",
+        &format!("{vid_w}x{vid_h}"),
+        "-r",
+        &fps.to_string(),
+        "-i",
+        "-",
+    ]);
     if let Some(a) = audio {
         cmd.arg("-i").arg(a);
-        cmd.args(["-map", "0:v:0", "-map", "1:a:0?", "-c:a", "copy", "-shortest"]);
+        cmd.args([
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0?",
+            "-c:a",
+            "copy",
+            "-shortest",
+        ]);
     }
-    cmd.args(["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"])
-        .arg(out_mp4)
-        .stdin(Stdio::piped());
+    cmd.args([
+        "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+    ])
+    .arg(out_mp4)
+    .stdin(Stdio::piped());
     cmd.spawn().context("failed to spawn ffmpeg")
 }
 
@@ -104,14 +142,21 @@ where
         }
         if hi % 1000 < hi - lo || hi == n {
             let dt = t0.elapsed().as_secs_f64();
-            println!("  Rendered {hi:4}/{n} {what}frames ({dt:.1} s, {:.1} fps)", hi as f64 / dt.max(1e-6));
+            println!(
+                "  Rendered {hi:4}/{n} {what}frames ({dt:.1} s, {:.1} fps)",
+                hi as f64 / dt.max(1e-6)
+            );
         }
     }
 
     drop(ff_in);
     let status = ff.wait()?;
     ensure!(status.success(), "ffmpeg failed: {status}");
-    println!("Done! Saved {} in {:.2} s", a.out.display(), t0.elapsed().as_secs_f64());
+    println!(
+        "Done! Saved {} in {:.2} s",
+        a.out.display(),
+        t0.elapsed().as_secs_f64()
+    );
     Ok(())
 }
 
@@ -126,7 +171,11 @@ struct Job {
 
 pub fn run(a: Args) -> Result<()> {
     init_threads(a.threads);
-    let modes = [a.path.is_some(), a.matches.is_some(), a.split_matches.is_some()];
+    let modes = [
+        a.path.is_some(),
+        a.matches.is_some(),
+        a.split_matches.is_some(),
+    ];
     ensure!(
         modes.iter().filter(|&&m| m).count() == 1,
         "specify exactly one of --path, --matches, or --split-matches"
@@ -143,7 +192,14 @@ pub fn run(a: Args) -> Result<()> {
 
     let half_map = a.map_size as f64 / 2.0;
     let sample_scale = BLOCKS_PER_CELL / a.panel_scale as f64;
-    let job = |frame: usize, c_sym: &str, theta: f64, y: usize, x: usize, pol: i32, mism: f64| -> Result<Job> {
+    let job = |frame: usize,
+               c_sym: &str,
+               theta: f64,
+               y: usize,
+               x: usize,
+               pol: i32,
+               mism: f64|
+     -> Result<Job> {
         let (cx, cz, ang, mir) = match_to_render_query(c_sym, theta, y, x, half_map)?;
         Ok(Job {
             frame,
@@ -167,7 +223,10 @@ pub fn run(a: Args) -> Result<()> {
     } else {
         let rows: Vec<FrameMatch> = read_json(a.matches.as_ref().unwrap())?;
         let sub = frame_window(&rows, a.start, a.end, a.max_frames);
-        let costs: Vec<(f64, f64)> = sub.iter().map(|r| (r.pos.mism_pct, r.neg.mism_pct)).collect();
+        let costs: Vec<(f64, f64)> = sub
+            .iter()
+            .map(|r| (r.pos.mism_pct, r.neg.mism_pct))
+            .collect();
         let pp = viterbi_polarity(&costs, a.pol_penalty);
         print_polarity(a.pol_penalty, &pp);
         sub.iter()
@@ -210,7 +269,13 @@ fn print_polarity(penalty: f64, pp: &badapple_core::smooth::PolarityPath) {
     );
 }
 
-fn render_split(a: &Args, split_path: &Path, frames_u8: &Array3<u8>, comp: &Compositor, world: &World) -> Result<()> {
+fn render_split(
+    a: &Args,
+    split_path: &Path,
+    frames_u8: &Array3<u8>,
+    comp: &Compositor,
+    world: &World,
+) -> Result<()> {
     let rows: Vec<SplitFrameMatch> = read_json(split_path)?;
     let matches = frame_window(&rows, a.start, a.end, a.max_frames);
     ensure!(!matches.is_empty(), "no frames to render");
@@ -232,11 +297,20 @@ fn render_split(a: &Args, split_path: &Path, frames_u8: &Array3<u8>, comp: &Comp
         let sum: f64 = m
             .tiles
             .iter()
-            .map(|t| if pol > 0 { t.pos.mism_pct } else { t.neg.mism_pct })
+            .map(|t| {
+                if pol > 0 {
+                    t.pos.mism_pct
+                } else {
+                    t.neg.mism_pct
+                }
+            })
             .sum();
         sum / n_tiles as f64
     };
-    let costs: Vec<(f64, f64)> = matches.iter().map(|m| (mean_mism(m, 1), mean_mism(m, -1))).collect();
+    let costs: Vec<(f64, f64)> = matches
+        .iter()
+        .map(|m| (mean_mism(m, 1), mean_mism(m, -1)))
+        .collect();
     let pp = viterbi_polarity(&costs, a.pol_penalty);
     print_polarity(a.pol_penalty, &pp);
     let pols = pp.pols;
@@ -253,8 +327,21 @@ fn render_split(a: &Args, split_path: &Path, frames_u8: &Array3<u8>, comp: &Comp
             let (hr, wr) = if swapped { (tw, th) } else { (th, tw) };
             let cx = (ch.x as f64 + (wr as f64 - 1.0) / 2.0 - half_map) * BLOCKS_PER_CELL;
             let cz = (ch.y as f64 + (hr as f64 - 1.0) / 2.0 - half_map) * BLOCKS_PER_CELL;
-            world.sample_rotated(&query(cx, cz, ang, 1, sample_scale, mir), tile_pw, tile_ph, &mut ids);
-            comp.draw_ids(&mut canvas, &ids, t.c * tile_pw, t.r * tile_ph, tile_pw, tile_ph, pol);
+            world.sample_rotated(
+                &query(cx, cz, ang, 1, sample_scale, mir),
+                tile_pw,
+                tile_ph,
+                &mut ids,
+            );
+            comp.draw_ids(
+                &mut canvas,
+                &ids,
+                t.c * tile_pw,
+                t.r * tile_ph,
+                tile_pw,
+                tile_ph,
+                pol,
+            );
         }
         if a.grid {
             comp.draw_grid(&mut canvas, split_r, split_c);

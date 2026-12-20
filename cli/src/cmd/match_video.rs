@@ -43,9 +43,11 @@ fn stack_tiles(frames: &Array3<f32>, split_r: usize, split_c: usize) -> Array3<f
         for r in 0..split_r {
             for c in 0..split_c {
                 let tid = (fi * split_r + r) * split_c + c;
-                tiles
-                    .slice_mut(s![tid, .., ..])
-                    .assign(&frames.slice(s![fi, r * th..(r + 1) * th, c * tw..(c + 1) * tw]));
+                tiles.slice_mut(s![tid, .., ..]).assign(&frames.slice(s![
+                    fi,
+                    r * th..(r + 1) * th,
+                    c * tw..(c + 1) * tw
+                ]));
             }
         }
     }

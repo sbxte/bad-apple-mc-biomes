@@ -43,8 +43,14 @@ struct BreakevenRow {
 }
 
 pub fn run(a: Args) -> Result<()> {
-    ensure!(!a.ks.is_empty() && !a.sizes.is_empty(), "need at least one rank and one size");
-    ensure!(a.sizes.iter().all(|&l| (64..=4096).contains(&l)), "sizes must be in 64..=4096");
+    ensure!(
+        !a.ks.is_empty() && !a.sizes.is_empty(),
+        "need at least one rank and one size"
+    );
+    ensure!(
+        a.sizes.iter().all(|&l| (64..=4096).contains(&l)),
+        "sizes must be in 64..=4096"
+    );
     let par = init_threads(a.threads);
 
     let ids4096 = io::load_biome_ids(&a.map4096)?;

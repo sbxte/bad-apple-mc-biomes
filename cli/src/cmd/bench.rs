@@ -51,8 +51,14 @@ pub fn run(a: Args) -> Result<()> {
         s.dim().0,
         s.dim().1
     );
-    println!("  Popcount (exact):  {:6.2} ms/frame", rp.elapsed_sec / n * 1e3);
-    println!("  Tiled FFT (T=512): {:6.2} ms/frame", re.elapsed_sec / n * 1e3);
+    println!(
+        "  Popcount (exact):  {:6.2} ms/frame",
+        rp.elapsed_sec / n * 1e3
+    );
+    println!(
+        "  Tiled FFT (T=512): {:6.2} ms/frame",
+        re.elapsed_sec / n * 1e3
+    );
 
     for k in [20usize, 40] {
         let (rs, t) = svd::svd_search_and_rescore(&s, &fs, &basis, k, 50, 512, 8, false, par);

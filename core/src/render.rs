@@ -68,7 +68,16 @@ impl Compositor {
     /// Middle and right panels: a `w x h` block of biome IDs placed at `(x0, y0)` within
     /// the panel, as land/ocean (inverted when `pol < 0`) and in biome colors.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_ids(&self, canvas: &mut [u8], ids: &[u8], x0: usize, y0: usize, w: usize, h: usize, pol: i32) {
+    pub fn draw_ids(
+        &self,
+        canvas: &mut [u8],
+        ids: &[u8],
+        x0: usize,
+        y0: usize,
+        w: usize,
+        h: usize,
+        pol: i32,
+    ) {
         for dy in 0..h {
             for dx in 0..w {
                 let id = ids[dy * w + dx] as usize;
@@ -108,7 +117,15 @@ impl Compositor {
     }
 
     /// Anti-aliased text with its top-left corner at `(start_x, start_y)`.
-    fn draw_text(&self, canvas: &mut [u8], text: &str, start_x: f32, start_y: f32, px_size: f32, fg: [u8; 3]) {
+    fn draw_text(
+        &self,
+        canvas: &mut [u8],
+        text: &str,
+        start_x: f32,
+        start_y: f32,
+        px_size: f32,
+        fg: [u8; 3],
+    ) {
         let scale = PxScale::from(px_size);
         let scaled = self.font.as_scaled(scale);
         let baseline = start_y + scaled.ascent();
@@ -128,7 +145,11 @@ impl Compositor {
                 outlined.draw(|gx, gy, cov| {
                     let px = bb.min.x as i32 + gx as i32;
                     let py = bb.min.y as i32 + gy as i32;
-                    if px >= 0 && py >= 0 && (px as usize) < self.vid_w && (py as usize) < self.vid_h {
+                    if px >= 0
+                        && py >= 0
+                        && (px as usize) < self.vid_w
+                        && (py as usize) < self.vid_h
+                    {
                         let a = cov.clamp(0.0, 1.0);
                         let off = (py as usize * self.vid_w + px as usize) * 3;
                         for c in 0..3 {

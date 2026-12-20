@@ -20,7 +20,11 @@ pub fn init_threads(threads: usize) -> Par {
         .num_threads(threads)
         .build_global()
         .ok();
-    if threads <= 1 { Par::Seq } else { Par::rayon(threads) }
+    if threads <= 1 {
+        Par::Seq
+    } else {
+        Par::rayon(threads)
+    }
 }
 
 pub fn ensure_parent_dir(path: &Path) -> Result<()> {

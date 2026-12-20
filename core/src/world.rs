@@ -56,7 +56,14 @@ impl World {
 
     /// Biome IDs of the `size_x x size_z` cell grid whose top-left cell is `(x0, z0)`,
     /// at `scale` blocks per cell (4, 16 or 64) and sea level. Rows are z, columns x.
-    pub fn gen_map(&self, x0: i32, z0: i32, size_x: u32, size_z: u32, scale: u32) -> Result<Array2<u8>> {
+    pub fn gen_map(
+        &self,
+        x0: i32,
+        z0: i32,
+        size_x: u32,
+        size_z: u32,
+        scale: u32,
+    ) -> Result<Array2<u8>> {
         let scale = match scale {
             4 => Scale::Quad,
             16 => Scale::Chunk,
@@ -87,7 +94,10 @@ impl World {
             })
             .collect::<Result<_>>()?;
 
-        Ok(Array2::from_shape_vec((size_z as usize, size_x as usize), rows.concat())?)
+        Ok(Array2::from_shape_vec(
+            (size_z as usize, size_x as usize),
+            rows.concat(),
+        )?)
     }
 
     /// Render one query into `out` (`out_w * out_h` biome IDs, row-major).
@@ -240,7 +250,10 @@ mod tests {
             let (cx, cz, ang, mir) = match_to_render_query(sym, theta, 1300, 1000, 1024.0).unwrap();
             assert!((cx - cx0).abs() < 1e-9, "{sym} {theta}: cx {cx} vs {cx0}");
             assert!((cz - cz0).abs() < 1e-9, "{sym} {theta}: cz {cz} vs {cz0}");
-            assert!((ang - ang0).abs() < 1e-9, "{sym} {theta}: ang {ang} vs {ang0}");
+            assert!(
+                (ang - ang0).abs() < 1e-9,
+                "{sym} {theta}: ang {ang} vs {ang0}"
+            );
             assert_eq!(mir, mir0, "{sym} {theta}: mirror");
         }
     }

@@ -43,7 +43,9 @@ pub fn run(a: Args) -> Result<()> {
     let independent: Vec<Cand> = matches.iter().map(FrameMatch::best).collect();
     let ind_m = compute_metrics(&independent)?;
 
-    let path = viterbi_smooth(&matches, a.lam_pol, a.lam_pos, a.pos_cap, a.lam_rot, a.lam_mir)?;
+    let path = viterbi_smooth(
+        &matches, a.lam_pol, a.lam_pos, a.pos_cap, a.lam_rot, a.lam_mir,
+    )?;
     let smoothed: Vec<Cand> = path.iter().map(|p| p.choice.clone()).collect();
     let sm_m = compute_metrics(&smoothed)?;
 

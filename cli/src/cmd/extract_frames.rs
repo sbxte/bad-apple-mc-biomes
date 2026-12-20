@@ -30,7 +30,10 @@ pub fn run(a: Args) -> Result<()> {
     ensure!(output.status.success(), "ffmpeg failed: {}", output.status);
 
     let raw = output.stdout;
-    ensure!(raw.len().is_multiple_of(W * H), "ffmpeg output is not a whole number of frames");
+    ensure!(
+        raw.len().is_multiple_of(W * H),
+        "ffmpeg output is not a whole number of frames"
+    );
     let frames = Array3::from_shape_vec((raw.len() / (W * H), H, W), raw)?;
     ensure_parent_dir(&a.out)?;
     write_npy(&a.out, &frames)?;

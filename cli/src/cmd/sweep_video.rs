@@ -93,7 +93,10 @@ pub fn run(a: Args) -> Result<()> {
 
     if total_pending == 0 {
         save(&done)?;
-        println!("frames {start}..{end} already complete ({} total)", done.len());
+        println!(
+            "frames {start}..{end} already complete ({} total)",
+            done.len()
+        );
         return Ok(());
     }
 
@@ -127,7 +130,11 @@ pub fn run(a: Args) -> Result<()> {
                 for i in 0..n {
                     for c in &per_frame_cands[i] {
                         let pct = 100.0 * c.mism / w_sums[i];
-                        let best = if c.pol > 0 { &mut best_pos[i] } else { &mut best_neg[i] };
+                        let best = if c.pol > 0 {
+                            &mut best_pos[i]
+                        } else {
+                            &mut best_neg[i]
+                        };
                         if pct < best.mism_pct {
                             *best = RotChoice {
                                 mism_pct: pct,
@@ -151,7 +158,12 @@ pub fn run(a: Args) -> Result<()> {
         }
 
         for (i, pool) in pools.into_iter().enumerate() {
-            let cands = finalize_pool(pool, &best_pos[i].with_pol(1), &best_neg[i].with_pol(-1), a.cands);
+            let cands = finalize_pool(
+                pool,
+                &best_pos[i].with_pol(1),
+                &best_neg[i].with_pol(-1),
+                a.cands,
+            );
             done.insert(
                 chunk[i],
                 FrameMatch {

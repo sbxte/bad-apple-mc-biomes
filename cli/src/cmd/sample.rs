@@ -20,7 +20,10 @@ pub struct Args {
 
 fn parse_query(line: &str) -> Result<SampleQuery> {
     let f: Vec<&str> = line.split_whitespace().collect();
-    ensure!(f.len() == 5, "expected 'cx cz angle_deg scale mirror', got '{line}'");
+    ensure!(
+        f.len() == 5,
+        "expected 'cx cz angle_deg scale mirror', got '{line}'"
+    );
     Ok(SampleQuery {
         cx: f[0].parse()?,
         cz: f[1].parse()?,
